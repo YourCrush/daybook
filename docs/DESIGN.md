@@ -1,0 +1,235 @@
+# Daybook: design doc
+
+*Daybook is a working name. Status: design, not yet built. Last updated 2026-12-11.*
+
+## What it is
+
+A personal, single-user desktop app you talk to about your day. It records you (or takes an iPhone voice memo), transcribes on your own GPU, asks a few follow-up questions, then writes an overview note for the entry and links it to the topics it covered. Over time those topics form a graph (similar to Obsidian's Graph View) that you can browse, search and chat with.
+
+**Why:** to stop losing track of important things, personal and work alike, by getting everything noted and connected without having to organize it by hand.
+
+## Requirements
+
+### Must have
+- **Easy setup:** one install command, then a desktop shortcut. No Docker, no manual Python install, no config files to edit.
+- **Its own app window,** not a browser tab.
+- **All data stored locally** in one folder. Calling the Claude API for language work is fine.
+- **Two ways to capture:** record with the desk mic, or upload voice memos (iPhone `.m4a`, plus `.mp3` / `.wav`). Some entries are long end-of-day brain dumps, others are short notes during the day.
+- **No live transcription.** Processing after you stop recording is fine.
+- **Custom vocabulary and a correction step** for names and jargon.
+- **Follow-up questions** ("talk to it"): it may ask clarifying questions, but with a hard cap so you never get stuck in a back-and-forth loop.
+- **Topics emerge on their own** from what you talk about, with little oversight. There must be no sprawl of near-duplicate topics.
+- **Hub-and-spoke notes:** each entry gets an overview note that links out to topic notes, and topics link to each other over time.
+- **Tidy-up tool:** proposes merges and regroupings of topics and moves the notes over. Nothing is ever deleted unless you explicitly ask and confirm.
+- **Chat with your notes:** plain-English questions, answered with links to the notes and topics used.
+- **Search:** by keyword, tag/topic and content.
+- **Rollups:** daily, weekly and monthly summaries, and summaries on demand.
+- **To-dos and mood** pulled out of each entry.
+- **Editing:** transcripts, summaries and tags are all editable, and corrections improve later processing.
+- **Retention:** audio is kept for 60 days. Transcripts and notes are kept forever unless you explicitly delete them.
+- **Mixed personal and work content.**
+
+### Later
+- Backup and sync.
+- Spoken follow-up questions (text-to-speech). Text-only to start, see the open questions.
+- A global hotkey to start and stop recording from anywhere.
+
+## Hardware and environment
+- Windows 11, 64 GB DDR5 RAM.
+- GPU: RTX 3080 Ti (12 GB) now, RTX 5080 (16 GB) soon. Blackwell (the 5080) needs a PyTorch build for CUDA 12.8 or later.
+- Already installed: Node 22, Git, Docker. Not installed: Python, ffmpeg. The design avoids needing either as a manual install.
+- Maintained with Claude Code. Every technology choice favors mature, well-documented, actively maintained projects.
+
+## Architecture
+
+```
+┌──────────────────────── Daybook window (pywebview + WebView2) ─────────────────────────┐
+│  React + TypeScript UI                                                                  │
+└───────────────▲──────────────────────────────────────────────────────────▲──────────────┘
+                │ HTTP + WebSocket (localhost only)                         │
+┌───────────────┴──────────────────── Python backend (FastAPI) ────────────┴──────────────┐
+│  Recorder (sounddevice)    Job queue / pipeline    Chat agent (Claude + tools)           │
+│  Transcriber (pluggable)   Topic engine            Retention + scheduled jobs           │
+│  Embeddings (local GPU)    Search (FTS5 + vectors) Markdown mirror writer               │
+└───────────────┬──────────────────────────────────────────────────────────┬──────────────┘
+                │                                                           │
+        Data folder (local)                                        Claude API (text only)
+        daybook.db · audio/ · notes/ (Markdown)
+```
+
+### Stack
+
+| Part | Choice | Notes |
+|---|---|---|
+| Python and dependency management | **uv** (Astral) | Installs Python 3.12 and all packages itself. Running `uv run daybook` is the whole launch. |
+| Backend | **FastAPI** + Uvicorn | Bound to `127.0.0.1` only. |
+| App window | **pywebview** | A native window using Microsoft Edge WebView2, which ships with Windows 11. Closing the window stops the backend. |
+| UI | **React + TypeScript + Vite**, Tailwind CSS | Built to static files that the backend serves. Node is needed only for development, not for running the app. |
+| Graph view | **sigma.js + graphology** (WebGL) | Stays smooth with thousands of nodes. Cytoscape.js is the fallback. |
+| Database | **SQLite** | FTS5 for keyword search, **sqlite-vec** for vector search. A single file. |
+| Audio decoding | **PyAV** | Bundles FFmpeg libraries, so there's no separate ffmpeg install. Handles iPhone `.m4a`. |
+| Recording | **sounddevice** (PortAudio) | Recording happens in the backend rather than the WebView. That avoids WebView mic-permission quirks and makes a global hotkey possible later. |
+| Transcription | **Cohere Transcribe 2 (2B)** via Hugging Face Transformers, on the GPU | See below. |
+| Embeddings | A small local sentence-embedding model on the GPU | Chosen at build time from the current open leaderboard. |
+| Language model | **Claude API** (Anthropic Python SDK) | Correction, summaries, tagging, follow-ups, chat, rollups and tidy-up. Model per task is configurable. Uses prompt caching for the vocabulary list and topic index. |
+
+### Transcription
+
+- **Default engine:** `CohereLabs/cohere-transcribe-2.0` (2B parameters, Apache 2.0). About 4 GB of GPU memory in BF16. Released 2026-12-07.
+  - Needs `transformers>=5.27.0` and Python 3.11+.
+  - Splits audio longer than 35 s at quiet points automatically.
+  - Word-level timestamps let you click a sentence to play that moment.
+  - Use `transcript_mode="clean"` for notes, and store verbatim if it's cheap to produce.
+- **Known limits:** no custom vocabulary or prompting, and no speaker labels. Windows support for the official route isn't stated, because the model is very new.
+- **Pluggable:** a `Transcriber` interface with fallbacks ready: NVIDIA Parakeet (TDT 0.6B v3) or Whisper large-v3 via faster-whisper. The engine is chosen in settings.
+- **Model lifecycle:** load on demand, unload after a few minutes idle so the GPU is free for games and other work.
+
+### Custom vocabulary (correction step)
+
+The model can't be biased toward custom words, so vocabulary is handled after transcription:
+
+1. **Vocabulary list:** each term has optional "sounds like" spellings and a short note (for example *Kubernetes*, *Priya (coworker)*, *Northwind (client)*).
+2. **Correction pass:** Claude gets the raw transcript plus the vocabulary list and fixes misheard terms only. It does not reword anything. The raw transcript is kept, so the correction can be diffed and undone.
+3. **Learning from edits:** when you edit a transcript by hand, the app spots the substitution and offers to add it to the vocabulary list.
+
+## Processing pipeline
+
+Each entry moves through these states, shown live in the UI. Any step can be retried.
+
+1. **Captured:** audio saved to `audio/YYYY/MM/<entry-id>.<ext>`, with an expiry 60 days out.
+2. **Transcribed:** local GPU.
+3. **Corrected:** vocabulary pass.
+4. **Follow-ups (optional):** Claude decides whether anything is worth asking about.
+   - At most 3 questions, one round only.
+   - "Skip" and "That's all" are always available.
+   - Answers are recorded or typed, then transcribed and attached to the entry.
+   - Off, on, or "only for long entries" in settings.
+5. **Understood:** one structured Claude call returns:
+   - title, summary, and key points
+   - mood: valence −2…+2, plus a short label like "drained but satisfied"
+   - to-dos: text, optional due date, linked topic
+   - candidate topics, each with the excerpt and timestamps that mention it
+   - people mentioned (people are topics too, of kind `person`)
+6. **Filed:** the topic engine (below) links the entry to existing topics or new ones.
+7. **Indexed:** embeddings and full-text index, then the Markdown mirror is written.
+
+## Topic engine
+
+This keeps the topic graph growing without sprawling.
+
+- **Topic:** name, short description, optional parent topic, aliases, kind (`topic` / `person` / `place` / `project`), embedding, and a running summary that Claude updates as new mentions arrive.
+- **Matching before creating:** for each candidate topic from step 5, the app embeds it and finds the closest existing topics, aliases included. Claude then sees the candidate together with those top matches and chooses to *reuse*, *reuse and add an alias*, or *create new* (with a suggested parent). A strictness setting controls how eager it is to create.
+- **Links:**
+  - Entry → Topic (the spokes), with an excerpt and timestamps.
+  - Topic ↔ Topic, weighted by how often they come up together, plus explicit "related" links that Claude proposes.
+  - Parent → child (the hierarchy). The hierarchy grows out of the topics; it isn't fixed in advance.
+
+### Tidy-up
+
+You start it from the Topics screen. Claude reviews the topic index along with usage counts and returns a list of proposals:
+
+- **Merge** A into B. A becomes an alias of B, so future mentions route to B.
+- **Rename** a topic.
+- **Re-parent:** move a topic under another, or create a new parent to group several.
+- **Archive** a rarely used topic. It's hidden from the graph but nothing is deleted.
+
+You tick the proposals you want, then apply them. Every applied operation is written to an operation log with **Undo**. **Tidy-up never deletes anything.**
+
+## Deletion and retention
+
+- **Audio** older than 60 days is deleted by a daily job. The transcript, notes and timestamps stay.
+- **Everything else:** deleting an entry, topic or chat moves it to **Trash** first. Emptying Trash, or deleting from it, asks for explicit confirmation that names what will be deleted and says it can't be undone.
+- **Nothing** is ever deleted automatically except expired audio.
+
+## Chat
+
+- Claude runs with tools over your data:
+  - `search_notes`: keyword plus semantic, with filters for date, topic and mood
+  - `get_entry`, `get_topic`
+  - `list_todos`
+  - `get_mood_series`
+  - `list_rollups`
+- Answers cite their sources as clickable chips that open the note at the quoted line.
+- Chats are saved, and can be pinned or deleted (through Trash).
+- **Generate on demand:** "Summarize everything about Project X since September", "What did I tell myself I'd do this week?" The result can be saved as a note.
+
+## Rollups
+- Daily (optional), weekly and monthly, generated on schedule or on demand.
+- Each covers what happened, progress by topic, open and closed to-dos, mood trend, and anything recurring or unresolved.
+- Stored as notes and linked to the entries they summarize.
+
+## Data and storage
+
+- **Data folder:** `%USERPROFILE%\Daybook` by default; the location is configurable.
+  - `daybook.db`: SQLite, the source of truth.
+  - `audio/`: recordings, expiring after 60 days.
+  - `notes/`: a one-way **Markdown mirror** with Obsidian-style links (`[[Topic]]`). Notes stay readable without the app, and the folder opens as an Obsidian vault.
+  - `trash/`, `logs/`.
+- **Main tables:**
+  - `entries`, `entry_segments` (transcript with word timings), `followups`
+  - `topics`, `topic_aliases`, `entry_topics`, `topic_links`
+  - `todos`, `vocabulary`, `rollups`
+  - `chats`, `chat_messages`
+  - `operations` (undo log), `jobs`
+- **Privacy:** audio never leaves the machine. Transcript text goes to the Claude API for processing and chat; nothing else leaves the machine.
+- **API key:** entered in Settings and stored with Windows Credential Manager (via `keyring`), not in a plain file.
+- **Backup (later):** the whole app state is one folder, so backup can start as a scheduled copy or zip to a location you choose (OneDrive, NAS, external drive).
+
+## Setup (target experience)
+
+1. Run one command in PowerShell to install uv:
+   ```powershell
+   winget install astral-sh.uv
+   ```
+2. Run Daybook's installer script once. It creates the desktop shortcut and downloads the transcription model (about 4 GB).
+3. Open Daybook from the shortcut, paste your Claude API key, choose a microphone, and you're done.
+
+## Screens
+
+GUI mockups: https://claude.ai/artifact/CqZmX1sxQjYjxsEjLj8ywi. Every screen in the table below is mocked up, plus the shared sidebar.
+
+**Visual direction in the mockups:**
+- Cool mist ground (`#EEF1F0`), white panels, deep slate ink (`#18242B`), and one cobalt accent (`#2443C8`) for recording and primary actions.
+- Literata (a serif designed for long reading on screens) for anything you said or wrote: transcripts, summaries, titles. Hanken Grotesk for the interface.
+- Mood is a five-step blue-grey-orange scale: `#24508F` `#4F86DA` `#A3ABAF` `#E8913A` `#A84E0C`. It passed a colorblind-safety check, except that the grey midpoint is low-saturation on purpose. In charts, mood is also shown by vertical position, and there's a table view, so color is never the only cue.
+- Mood chart: one dot per entry plus a 7-day average line, with hover tooltips.
+- **Behaviors the mockups added, to keep in the build:**
+  - Search has a "Words and meaning" / "Exact words only" toggle, and each result says whether it matched the word or a similar meaning.
+  - To-dos: when a later entry says something is done ("I finally sent Priya the checklist"), Daybook asks whether to tick it off. It never ticks one off on its own.
+  - Settings has:
+    - a Claude model chosen per task
+    - a "free GPU memory after 5 minutes" option
+    - a slider from "prefer existing topics" to "create new ones freely"
+    - a reminder when there are 10 or more tidy-up suggestions
+    - a schedule for each kind of rollup
+    - "Empty Trash…" with confirmation
+- The signature element is the "Your day so far" ribbon on Today: each entry is drawn as its waveform at the time you recorded it, colored by mood.
+
+| Screen | Purpose |
+|---|---|
+| **Today** (home) | Big record button, upload drop zone, today's entries, open to-dos, processing status. |
+| **Entry** | Overview note: summary, mood, to-dos, linked topics. Transcript with click-to-play audio, edit mode, follow-up Q&A. |
+| **Follow-up** | Shown after recording: up to 3 questions, answered by voice or typing, with Skip / That's all. |
+| **Topics** | Topic tree, or graph view. A topic page has its running summary, all mentions with excerpts, related topics and parent/children. |
+| **Search** | Keyword plus semantic search, with filters (date, topic, mood, has to-dos). |
+| **Chat** | Questions about your notes, with cited sources. |
+| **To-dos** | Every extracted to-do, grouped by topic or date, each linked to the entry it came from. |
+| **Mood** | Mood over time, with entries attached to each point. |
+| **Rollups** | Weekly and monthly summaries. |
+| **Tidy up** | The proposal list with checkboxes, apply, and undo history. |
+| **Settings** | API key, microphone, transcription engine, follow-up behavior, retention, vocabulary, data folder. |
+
+## Build phases
+1. **Core loop:**
+   - Setup and app window, record and upload, transcribe, vocabulary correction.
+   - Summarize and extract, topic engine (basic), store.
+   - Today and Entry screens, Markdown mirror.
+2. **Finding things:** topic tree and graph, search (FTS + semantic), chat with citations.
+3. **Extras:** follow-ups, to-do and mood screens, rollups, tidy-up with undo, learning from edits, Trash.
+4. **Later:** backup and sync, global hotkey, spoken follow-ups, tray icon.
+
+## Open questions
+- **Spoken follow-up questions:** text-only for now; is voice worth adding later?
+- **Name:** "Daybook" is a placeholder.
+- **Claude model per task, and cost:** to estimate once the prompts exist.
+- **Transcribe 2 on Windows:** verify early in phase 1, with Parakeet as the fallback.

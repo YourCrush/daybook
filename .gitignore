@@ -1,0 +1,53 @@
+# --- Personal data: never commit ---
+# The app keeps its data in %USERPROFILE%\Daybook, outside this repo.
+# These rules are a backstop in case anything lands in the project folder.
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.m4a
+*.mp3
+*.wav
+*.flac
+*.ogg
+*.opus
+*.webm
+# Anchored to the repo root so code folders with these names aren't ignored
+/data/
+/notes/
+/audio/
+/trash/
+
+# --- Secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+
+# --- Frontend ---
+node_modules/
+dist/
+.vite/
+
+# --- Downloaded models and logs ---
+/models/
+*.safetensors
+*.gguf
+*.log
+
+# --- Editors and OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
