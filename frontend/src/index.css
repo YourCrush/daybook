@@ -1,0 +1,75 @@
+@import "tailwindcss";
+@import "@fontsource-variable/literata";
+@import "@fontsource-variable/hanken-grotesk";
+
+@theme {
+  --color-ground: #eef1f0;
+  --color-panel: #ffffff;
+  --color-ink: #18242b;
+  --color-body: #3a474e;
+  --color-muted: #56636b;
+  --color-faint: #a9b4b7;
+  --color-accent: #2443c8;
+  --color-accent-dark: #1a3299;
+  --color-accent-soft: #e4e9fa;
+  --color-sidebar: #e3e8e7;
+  --color-sidebar-hover: #d6dedd;
+  --color-line: #d2d9d8;
+  --color-line-soft: #e3e8e7;
+  --color-hover: #f5f7f7;
+  --color-good: #1e8a6e;
+  --color-good-ink: #1e6b55;
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+  --color-warn-soft: #fbeedf;
+  --color-warn-ink: #7a3d0b;
+
+  --font-serif: "Literata Variable", Georgia, serif;
+  --font-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
+}
+
+@layer base {
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--color-accent);
+}
+a:hover {
+  color: var(--color-accent-dark);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+}
+
+.fix {
+  text-decoration: underline dotted var(--color-accent) 2px;
+  text-underline-offset: 4px;
+  cursor: help;
+}
+
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 10px #e4e9fa; }
+  50% { box-shadow: 0 0 0 16px #e4e9fa; }
+  100% { box-shadow: 0 0 0 10px #e4e9fa; }
+}
+.recording-pulse {
+  animation: pulse-ring 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .recording-pulse { animation: none; }
+}

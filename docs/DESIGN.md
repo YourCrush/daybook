@@ -228,8 +228,16 @@ GUI mockups: https://claude.ai/artifact/CqZmX1sxQjYjxsEjLj8ywi. Every screen in 
 3. **Extras:** follow-ups, to-do and mood screens, rollups, tidy-up with undo, learning from edits, Trash.
 4. **Later:** backup and sync, global hotkey, spoken follow-ups, tray icon.
 
+### Decisions made while building phase 1
+- **Transcribe 2 works on Windows.** It runs through transformers 5.27 in bf16, using about 4.5 GB of GPU memory. On the 3080 Ti, a 28-second clip takes about 1 second once the model is loaded. Parakeet isn't needed.
+- **PyTorch is pinned to 2.11 (CUDA 13.0 wheels).** Word timestamps need torchaudio, and torchaudio's last release is 2.11. The cu130 wheels bundle their own CUDA libraries, support both the 3080 Ti and the 5080, and need no system CUDA.
+- **Embeddings wait for phase 2.** For now, topic matching sends Claude the full topic index (id, name, kind, parent, aliases, description). That stays cheap with prompt caching until there are a few hundred topics. Embeddings arrive with semantic search.
+- **Recordings are saved as Ogg/Opus at 32 kbps.** That's about 15 MB per hour, versus 115 MB for WAV. Uploads are kept in their original format.
+- **Local API security.** The server listens only on 127.0.0.1 on a random port. Every request needs a per-launch token, and the Host header must be 127.0.0.1 or localhost to block DNS rebinding.
+- **Claude calls** use structured outputs, with the server-side refusal fallback enabled. Both tasks default to Claude Opus 5.5: vocabulary correction at low effort, summarizing and filing at medium. Each task's model can be changed in Settings, and every call's token usage is logged and shown there.
+- **Processing resumes on its own.** Each entry's next step is worked out from what it already has. A crash, a missing API key or a failed step resumes or retries from that step without redoing the earlier ones.
+
 ## Open questions
 - **Spoken follow-up questions:** text-only for now; is voice worth adding later?
 - **Name:** "Daybook" is a placeholder.
 - **Claude model per task, and cost:** to estimate once the prompts exist.
-- **Transcribe 2 on Windows:** verify early in phase 1, with Parakeet as the fallback.

@@ -1,0 +1,68 @@
+[project]
+name = "daybook"
+version = "0.1.0"
+description = "A local voice journal: talk about your day, and Daybook transcribes, summarizes and files it by topic."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "anthropic>=0.80",
+    "av>=14",
+    "fastapi>=0.115",
+    "keyring>=25",
+    "numpy>=2",
+    "pydantic>=2.9",
+    "python-multipart>=0.0.20",
+    "pywebview>=5.4",
+    "sounddevice>=0.5",
+    # torch is held at 2.11 because torchaudio (needed for word timings) has no
+    # newer release. Revisit when transformers drops the torchaudio dependency.
+    "torch>=2.11,<2.12",
+    "torchaudio>=2.11,<2.12",
+    "transformers>=5.27.0",
+    "uvicorn>=0.32",
+]
+
+[project.scripts]
+daybook = "daybook.app:main"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28",
+    "pytest>=8",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/daybook"]
+
+[tool.uv]
+# Only use Pythons that uv itself installs, so a Microsoft Store Python
+# (or any other system Python) can never be picked up by accident.
+python-preference = "only-managed"
+
+# PyTorch with its own bundled CUDA runtime. No system CUDA toolkit is needed
+# or touched. cu130 wheels support both the RTX 3080 Ti (Ampere) and the
+# RTX 5080 (Blackwell).
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu130", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+torchaudio = [{ index = "pytorch-cu130", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["B008", "E501", "SIM115"]
