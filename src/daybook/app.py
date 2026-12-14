@@ -41,6 +41,21 @@ from .retention import start_daily
 log = logging.getLogger("daybook")
 
 
+def capture_console(paths: Paths) -> None:
+    """Started from the desktop shortcut (pythonw), there's no console: print()
+    and progress bars would crash on a missing stream. Send them to a file."""
+    if sys.stdout is None or sys.stderr is None:
+        stream = open(paths.logs / "console.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+        sys.stdout = sys.stdout or stream
+        sys.stderr = sys.stderr or stream
+
+    def log_crash(exc_type, exc, tb) -> None:
+        logging.getLogger("daybook").critical("Daybook crashed", exc_info=(exc_type, exc, tb))
+
+    sys.excepthook = log_crash
+    threading.excepthook = lambda a: log_crash(a.exc_type, a.exc_value, a.exc_traceback)
+
+
 def setup_logging(paths: Paths) -> None:
     handler = logging.handlers.RotatingFileHandler(
         paths.logs / "daybook.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"
@@ -157,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
 
     paths = Paths(default_data_dir())
     paths.ensure()
+    capture_console(paths)
     lock = single_instance_lock(paths)
     if lock is None:
         show_error("Daybook is already running.")
