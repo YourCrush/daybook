@@ -12,6 +12,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from .config import contained
 from .db import Database
 
 log = logging.getLogger(__name__)
@@ -38,11 +39,14 @@ class Mirror:
         self.root = notes_dir
 
     def _write(self, table: str, row_id, old_rel: str | None, new_rel: str, text: str) -> None:
-        path = self.root / new_rel
+        path = contained(self.root, new_rel, (".md",))
+        if path is None:
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-        if old_rel and old_rel != new_rel:
-            (self.root / old_rel).unlink(missing_ok=True)
+        old = contained(self.root, old_rel, (".md",)) if old_rel and old_rel != new_rel else None
+        if old is not None:
+            old.unlink(missing_ok=True)
         if old_rel != new_rel:
             with self.db.write() as conn:
                 conn.execute(f"UPDATE {table} SET mirror_path = ? WHERE id = ?", (new_rel, row_id))
@@ -50,7 +54,9 @@ class Mirror:
     def remove_entry(self, entry_id: str) -> None:
         row = self.db.one("SELECT mirror_path FROM entries WHERE id = ?", (entry_id,))
         if row and row["mirror_path"]:
-            (self.root / row["mirror_path"]).unlink(missing_ok=True)
+            old = contained(self.root, row["mirror_path"], (".md",))
+            if old is not None:
+                old.unlink(missing_ok=True)
             with self.db.write() as conn:
                 conn.execute("UPDATE entries SET mirror_path = NULL WHERE id = ?", (entry_id,))
 

@@ -7,14 +7,19 @@ setting: it is kept in the system's credential store (see ``credentials.py``).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+log = logging.getLogger(__name__)
 
 DATA_DIR_ENV = "DAYBOOK_DATA_DIR"
+CLAUDE_URL = "https://api.anthropic.com"
 
 # Claude models are configurable per task. Everything defaults to the current
 # Opus; cheaper models can be chosen in Settings.
@@ -55,6 +60,21 @@ class BackupSettings(BaseModel):
 
 
 
+def allowed_claude_url(url) -> bool:
+    """Anthropic's API, or an address on this computer."""
+    if not isinstance(url, str):
+        return False
+    if url.rstrip("/") == CLAUDE_URL:
+        return True
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        parts.port  # noqa: B018 - raises on a malformed port
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and host in ("127.0.0.1", "localhost", "::1") and not parts.username
+
+
 class Settings(BaseModel):
     # Name (or index, as text) of the input device; None means the system default.
     microphone: str | None = None
@@ -85,7 +105,42 @@ class Settings(BaseModel):
     speak_questions: bool = True
     # The Claude API endpoint. Set explicitly so an inherited environment
     # variable can never silently redirect Daybook's requests elsewhere.
-    anthropic_base_url: str = "https://api.anthropic.com"
+    # Only Anthropic's own address or one on this computer (the demo and tests
+    # point at a dead local port) is accepted: the API key travels with every
+    # request, so a settings file from a backup must never be able to send it
+    # anywhere else.
+    anthropic_base_url: str = CLAUDE_URL
+
+    @field_validator("anthropic_base_url", mode="before")
+    @classmethod
+    def _only_anthropic_or_local(cls, v):
+        if allowed_claude_url(v):
+            return str(v).rstrip("/")
+        log.warning("Ignoring anthropic_base_url %r; using %s", v, CLAUDE_URL)
+        return CLAUDE_URL
+
+
+def contained(base: Path, rel: str | None, suffixes: tuple[str, ...] | None = None) -> Path | None:
+    """``base / rel`` if it stays inside ``base`` (and has one of ``suffixes``), else None.
+
+    Paths read from the database go through this before Daybook reads, serves or
+    deletes the file: a tampered or restored database must never be able to point
+    at a file elsewhere on the computer.
+    """
+    if not rel:
+        return None
+    root = base.resolve()
+    target = (root / rel).resolve()
+    if target == root or root not in target.parents:
+        log.warning("Refusing a stored path outside %s: %r", base, rel)
+        return None
+    if suffixes is not None and target.suffix.lower() not in suffixes:
+        log.warning("Refusing a stored path with an unexpected type: %r", rel)
+        return None
+    return target
+
+
+AUDIO_SUFFIXES = (".ogg", ".m4a", ".mp3", ".wav")
 
 
 class Paths:
@@ -98,6 +153,15 @@ class Paths:
         self.logs = root / "logs"
         self.settings = root / "settings.json"
         self.tmp = root / "tmp"
+
+    def audio_file(self, rel: str | None) -> Path | None:
+        """A stored audio path (relative to the data folder), if it's inside audio/."""
+        if not rel:
+            return None
+        target = contained(self.root, rel, AUDIO_SUFFIXES)
+        if target is None or self.audio.resolve() not in target.parents:
+            return None
+        return target
 
     def ensure(self) -> None:
         for d in (self.root, self.audio, self.notes, self.trash, self.logs, self.tmp):

@@ -52,8 +52,9 @@ def delete_forever(db: Database, paths: Paths, items: list[tuple[str, object]]) 
                 ).fetchone()
                 if row is None:
                     continue
-                if row["audio_path"] and not row["audio_deleted_at"]:
-                    files.append(paths.root / row["audio_path"])
+                target = paths.audio_file(row["audio_path"])
+                if target is not None and not row["audio_deleted_at"]:
+                    files.append(target)
                 for sql in (
                     "DELETE FROM entry_segments WHERE entry_id = ?",
                     "DELETE FROM entry_topics WHERE entry_id = ?",

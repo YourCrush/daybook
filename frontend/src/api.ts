@@ -229,6 +229,7 @@ export interface BackupStatus {
   last_error: string | null;
   backups: BackupInfo[];
   pending_restore: { backup: string; staged_at: string } | null;
+  restore_failed: { message: string; at: string } | null;
   can_browse: boolean;
 }
 

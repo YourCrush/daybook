@@ -405,6 +405,18 @@ function BackupSection({ settings, onSettings }: { settings: Settings; onSetting
       description="A copy of your whole journal (entries, topics, notes, settings and, if you like, audio) saved as a zip file in a folder you choose, like an external drive or a synced folder. Your API key isn't included."
     >
       {problem && <p className="m-0 rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">{problem}</p>}
+      {info?.restore_failed && !info.pending_restore && (
+        <p className="m-0 rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">
+          The last restore didn't happen, and your journal wasn't changed. {info.restore_failed.message}{" "}
+          <button
+            type="button"
+            className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-danger underline"
+            onClick={() => work("Dismissing", () => api.post("/api/backup/restore/dismiss"))}
+          >
+            Dismiss
+          </button>
+        </p>
+      )}
       {info?.pending_restore && (
         <p className="m-0 rounded-xl bg-accent-soft px-4 py-3 text-sm">
           A restore is waiting. It finishes the next time Daybook starts.{" "}

@@ -1,0 +1,33 @@
+# Dependabot opens pull requests when something Daybook depends on has an
+# update. Every pull request runs the full checks before you merge it.
+# Security fixes arrive as soon as they're published, separately from these.
+version: 2
+updates:
+  # The GitHub actions in .github/workflows (pinned to exact commits).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Python packages (pyproject.toml and uv.lock).
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]
+    open-pull-requests-limit: 3
+
+  # The UI's packages (frontend/package.json and package-lock.json).
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: monthly
+    groups:
+      ui:
+        patterns: ["*"]
+    open-pull-requests-limit: 3

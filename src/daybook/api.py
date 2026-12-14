@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets as pysecrets
 import shutil
 import sys
@@ -48,6 +49,24 @@ from .search import Filters, search
 log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).parent / "web"
+AUDIO_ROUTE = re.compile(r"^/api/entries/[^/]+/audio$")
+
+# The window may only load Daybook's own files and talk to Daybook's own API.
+# Nothing in a transcript or a Claude answer can make it fetch from elsewhere
+# (for example an image whose address carries journal text).
+CSP = "; ".join([
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "media-src 'self' blob:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+])
 
 
 @dataclass
@@ -234,11 +253,23 @@ def create_app(state: AppState) -> FastAPI:
         host = (request.headers.get("host") or "").split(":")[0]
         if host not in ("127.0.0.1", "localhost"):
             return JSONResponse({"detail": "Forbidden host"}, status_code=403)
+        # Browsers say where a request came from. Only Daybook's own page may call
+        # the API: a web page elsewhere (even one that knew the token) can't.
+        if request.headers.get("sec-fetch-site", "same-origin") not in ("same-origin", "none"):
+            return JSONResponse({"detail": "Cross-site request"}, status_code=403)
         if request.url.path.startswith("/api/"):
-            token = request.headers.get("x-daybook-token") or request.query_params.get("token")
+            token = request.headers.get("x-daybook-token")
+            # Media elements can't send headers, so audio may carry the token in
+            # the URL. Nothing else may: a URL token is easier to leak or forge.
+            if token is None and request.method == "GET" and AUDIO_ROUTE.match(request.url.path):
+                token = request.query_params.get("token")
             if not token or not pysecrets.compare_digest(token, state.token):
                 return JSONResponse({"detail": "Missing or wrong token"}, status_code=401)
-        return await call_next(request)
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = CSP
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     # ---- status & settings ------------------------------------------------
 
@@ -521,8 +552,8 @@ def create_app(state: AppState) -> FastAPI:
         e = db.one("SELECT audio_path, audio_deleted_at FROM entries WHERE id = ?", (entry_id,))
         if not e or not e["audio_path"] or e["audio_deleted_at"]:
             raise HTTPException(404, "No audio for this entry.")
-        path = paths.root / e["audio_path"]
-        if not path.exists():
+        path = paths.audio_file(e["audio_path"])
+        if path is None or not path.exists():
             raise HTTPException(404, "The audio file is missing.")
         media = {".ogg": "audio/ogg", ".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav"}
         return FileResponse(path, media_type=media.get(path.suffix.lower(), "application/octet-stream"))
@@ -939,6 +970,7 @@ def create_app(state: AppState) -> FastAPI:
     def backup_status() -> dict:
         out = backup_mod.status(db, state.settings)
         out["pending_restore"] = backup_mod.pending_restore(paths)
+        out["restore_failed"] = backup_mod.restore_failure(paths)
         out["can_browse"] = bool(state.desktop and state.desktop.has_window)
         return out
 
@@ -977,6 +1009,11 @@ def create_app(state: AppState) -> FastAPI:
     @app.post("/api/backup/restore/cancel")
     def backup_restore_cancel() -> dict:
         backup_mod.cancel_restore(paths)
+        return {"ok": True}
+
+    @app.post("/api/backup/restore/dismiss")
+    def backup_restore_dismiss() -> dict:
+        backup_mod.clear_restore_failure(paths)
         return {"ok": True}
 
     # ---- the desktop: window, tray, hotkey ---------------------------------

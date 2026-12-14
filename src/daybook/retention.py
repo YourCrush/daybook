@@ -26,7 +26,9 @@ def expire_audio(db: Database, paths: Paths, now: datetime | None = None) -> int
     for row in rows:
         if datetime.fromisoformat(row["audio_expires_at"]) > now:
             continue
-        (paths.root / row["audio_path"]).unlink(missing_ok=True)
+        target = paths.audio_file(row["audio_path"])
+        if target is not None:
+            target.unlink(missing_ok=True)
         db.update_entry(row["id"], audio_deleted_at=now_iso())
         removed += 1
     if removed:

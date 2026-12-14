@@ -264,6 +264,8 @@ Backups are off until you choose a folder in **Settings → Backup**, such as an
 
 **Restore…** on a backup asks first, then restarts Daybook to put it back. Your current journal isn't deleted: it's moved to a folder named `before restore` plus the date, inside your data folder, so you can go back to it. Daybook won't restore a file that isn't one of its backups, or one made by a newer version.
 
+Before anything changes, the backup is unpacked into a separate folder and checked: only the journal's own files are taken from it, its database must open cleanly, and its settings are checked again. If anything fails, your journal is left exactly as it was and Settings says why. Still, only restore backups you made yourself or got from someone you trust.
+
 There's no sync between computers: keep one journal per computer, or move it by restoring a backup on the other one.
 
 ### Shortcut and tray
@@ -305,7 +307,17 @@ Everything is in a `Daybook` folder in your home folder (`%USERPROFILE%\Daybook`
 - **What stays local:** audio, transcription, and the search model that finds entries by meaning.
 - **Deletion:** audio expires as above. Nothing else is ever deleted unless you delete it, and deleting always goes through [Trash](#trash) first.
 - **Backups** go only where you point them. If that's a cloud-synced folder, the backup (and so your journal) is stored with that service too.
-- Daybook only listens on your own computer (127.0.0.1), with a new access token each time it starts.
+- **Not encrypted by Daybook.** Your journal and backups are ordinary files. Turn on BitLocker (Windows) or FileVault (Mac) so they're encrypted if the computer or drive is lost.
+
+**How Daybook protects your journal:**
+
+- It only listens on your own computer (127.0.0.1), with a new random access token each time it starts. Requests from websites you visit are refused.
+- The Daybook window only loads Daybook's own files and only talks to Daybook. Nothing in a transcript or a Claude answer can make it load something from the internet.
+- Your API key is only ever sent to Anthropic's API.
+- Daybook never reads, plays or deletes a file outside its data folder, even if its database says to.
+- Chat can read your journal but can't change or delete anything.
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
 
 To keep the journal somewhere else, set the `DAYBOOK_DATA_DIR` environment variable to another folder.
 
@@ -390,6 +402,7 @@ node scripts/screenshots.mjs http://127.0.0.1:8766 dev docs/screenshots
 | `src/daybook/db.py` | SQLite schema and migrations |
 | `frontend/src/pages/` | One file per screen |
 | `scripts/` | Demo data, screenshots, icon |
+| `tests/test_security.py` | Tests for the protections above |
 | `install.ps1`, `install.sh` | Installers for Windows and macOS |
 | `.github/workflows/checks.yml` | Tests on Windows and macOS, the Mac installer, the UI build |
 | `docs/DESIGN.md` | The design, the reasons behind it, and the build phases |

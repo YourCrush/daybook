@@ -6,8 +6,11 @@ optionally, the audio. It never holds the API key, which stays in the system's
 credential store.
 
 Restoring never deletes anything. It's staged and finished at the next start,
-before the database is opened: the current journal is moved aside into a
-"before restore" folder inside the data folder, then the backup is unpacked.
+before the database is opened: the backup is unpacked and checked in a staging
+folder, then the current journal is moved aside into a "before restore" folder
+inside the data folder and the backup takes its place. A backup is treated as
+untrusted input: only the journal's own files are taken from it, nothing can
+land outside the data folder, and its settings are re-checked.
 
 Old backups are only removed when you've chosen to keep a fixed number, and
 then only files that Daybook itself named.
@@ -27,7 +30,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import __version__
-from .config import Paths
+from .config import AUDIO_SUFFIXES, Paths, Settings
 from .db import Database, now_iso
 
 log = logging.getLogger(__name__)
@@ -36,6 +39,7 @@ NAME = "Daybook backup {stamp}.zip"
 NAME_RE = re.compile(r"^Daybook backup (\d{4}-\d{2}-\d{2} \d{6})\.zip$")
 MANIFEST = "daybook-backup.json"
 PENDING = "restore-pending.json"
+RESTORE_FAILED = "restore-failed.json"
 STATE_LAST = "backup.last_at"
 STATE_ERROR = "backup.last_error"
 EVERY = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
@@ -157,6 +161,7 @@ def inspect(path: Path) -> dict:
 def stage_restore(paths: Paths, backup: Path) -> dict:
     """Check a backup and mark it to be restored at the next start."""
     manifest = inspect(backup)
+    clear_restore_failure(paths)
     (paths.root / PENDING).write_text(
         json.dumps({"backup": str(backup), "staged_at": now_iso()}), encoding="utf-8"
     )
@@ -177,39 +182,140 @@ def pending_restore(paths: Paths) -> dict | None:
         return None
 
 
+# What a backup may contain. Anything else in the zip is ignored.
+JOURNAL_FILES = ("daybook.db", "settings.json")
+JOURNAL_FOLDERS = ("notes", "audio")
+MOVED_ASIDE = ("daybook.db", "daybook.db-wal", "daybook.db-shm", "settings.json", "notes", "audio")
+
+
+def _member_target(staging: Path, member: str) -> Path | None:
+    """Where a zip member goes in the staging folder, or None to skip it."""
+    if member.endswith("/"):
+        return None  # folder entries; folders are made as needed
+    top = member.split("/", 1)[0]
+    if member not in JOURNAL_FILES and not (top in JOURNAL_FOLDERS and "/" in member):
+        return None
+    root = staging.resolve()
+    target = (root / member).resolve()
+    if root not in target.parents:
+        return None  # never write outside the staging folder
+    if top == "audio" and target.suffix.lower() not in AUDIO_SUFFIXES:
+        return None
+    return target
+
+
+def _unpack(backup: Path, staging: Path) -> None:
+    """Unpack and check a backup in a staging folder. Raises BackupError."""
+    try:
+        with zipfile.ZipFile(backup) as z:
+            for member in z.namelist():
+                target = _member_target(staging, member)
+                if target is None:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(member) as src_f, open(target, "wb") as out:
+                    shutil.copyfileobj(src_f, out)
+    except (OSError, zipfile.BadZipFile) as e:
+        raise BackupError(f"Couldn't unpack the backup: {e}") from e
+    db_file = staging / "daybook.db"
+    try:
+        conn = sqlite3.connect(f"file:{db_file.as_posix()}?mode=ro", uri=True)
+        try:
+            ok = conn.execute("PRAGMA quick_check").fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        raise BackupError(f"The backup's database can't be read: {e}") from e
+    if ok != "ok":
+        raise BackupError("The backup's database is damaged.")
+    settings_file = staging / "settings.json"
+    if settings_file.exists():
+        # Re-save through the settings model: unknown keys are dropped and
+        # anything unsafe (like a foreign Claude address) is reset.
+        try:
+            clean = Settings.model_validate_json(settings_file.read_text(encoding="utf-8"))
+        except ValueError:
+            settings_file.unlink()  # fall back to default settings
+        else:
+            settings_file.write_text(json.dumps(clean.model_dump(), indent=2), encoding="utf-8")
+    for d in JOURNAL_FOLDERS:
+        (staging / d).mkdir(exist_ok=True)
+
+
 def apply_pending_restore(paths: Paths) -> Path | None:
     """Run at startup, before the database is opened. Returns the folder the
-    previous journal was moved to, or None if there was nothing to restore."""
+    previous journal was moved to, or None if nothing was restored.
+
+    The backup is unpacked and checked in a staging folder first; only then is
+    the current journal moved aside and the backup moved in. If anything fails,
+    the current journal is left (or put back) exactly as it was.
+    """
     pending = pending_restore(paths)
     if pending is None:
         return None
     (paths.root / PENDING).unlink(missing_ok=True)
     backup = Path(pending["backup"])
+    stamp = f"{datetime.now():%Y-%m-%d %H%M%S}"
+    staging = paths.root / f".restore-staging {stamp}"
     try:
         inspect(backup)
-    except BackupError:
-        log.exception("Restore skipped: %s", backup)
+        staging.mkdir()
+        _unpack(backup, staging)
+    except BackupError as e:
+        log.exception("Restore of %s failed before anything was changed", backup)
+        shutil.rmtree(staging, ignore_errors=True)
+        _restore_failed(paths, str(e))
         return None
-    aside = paths.root / f"before restore {datetime.now():%Y-%m-%d %H%M%S}"
+
+    aside = paths.root / f"before restore {stamp}"
     aside.mkdir()
-    for name in ("daybook.db", "daybook.db-wal", "daybook.db-shm", "settings.json", "notes", "audio"):
-        src = paths.root / name
-        if src.exists():
-            shutil.move(str(src), str(aside / name))
-    with zipfile.ZipFile(backup) as z:
-        for member in z.namelist():
-            if member == MANIFEST:
-                continue
-            target = (paths.root / member).resolve()
-            if paths.root.resolve() not in target.parents:
-                continue  # never write outside the data folder
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with z.open(member) as src_f, open(target, "wb") as out:
-                shutil.copyfileobj(src_f, out)
-    for d in (paths.notes, paths.audio):
-        d.mkdir(exist_ok=True)
+    moved: list[str] = []
+    placed: list[str] = []
+    try:
+        for name in MOVED_ASIDE:
+            src = paths.root / name
+            if src.exists():
+                shutil.move(str(src), str(aside / name))
+                moved.append(name)
+        for name in (*JOURNAL_FILES, *JOURNAL_FOLDERS):
+            src = staging / name
+            if src.exists():
+                shutil.move(str(src), str(paths.root / name))
+                placed.append(name)
+    except OSError as e:
+        log.exception("Restore of %s failed while swapping; putting the journal back", backup)
+        for name in placed:
+            p = paths.root / name
+            shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
+        for name in moved:
+            shutil.move(str(aside / name), str(paths.root / name))
+        shutil.rmtree(staging, ignore_errors=True)
+        aside.rmdir()
+        _restore_failed(paths, f"Couldn't move files into place: {e.strerror or e}")
+        return None
+    shutil.rmtree(staging, ignore_errors=True)
+    (paths.root / RESTORE_FAILED).unlink(missing_ok=True)
     log.info("Restored %s; the previous journal is in %s", backup, aside)
     return aside
+
+
+def _restore_failed(paths: Paths, message: str) -> None:
+    (paths.root / RESTORE_FAILED).write_text(
+        json.dumps({"message": message, "at": now_iso()}), encoding="utf-8"
+    )
+
+
+def restore_failure(paths: Paths) -> dict | None:
+    """Why the last restore didn't happen, if it didn't."""
+    f = paths.root / RESTORE_FAILED
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+    except ValueError:
+        return None
+
+
+def clear_restore_failure(paths: Paths) -> None:
+    (paths.root / RESTORE_FAILED).unlink(missing_ok=True)
 
 
 def status(db: Database, settings) -> dict:

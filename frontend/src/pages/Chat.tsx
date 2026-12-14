@@ -297,6 +297,9 @@ function Answer({ m, onRetry }: { m: ChatMessage; onRetry?: () => void }) {
           remarkPlugins={[remarkGfm]}
           urlTransform={(url) => (url.startsWith("cite:") ? url : defaultUrlTransform(url))}
           components={{
+            // Never load images from an answer: an image address could carry journal
+            // text to another site. Show the description instead.
+            img: ({ alt }) => (alt ? <span>[{alt}]</span> : null),
             a: ({ href, children }) => {
               if (href?.startsWith("cite:")) {
                 const c = citations[Number(href.slice(5))];

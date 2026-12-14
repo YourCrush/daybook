@@ -268,6 +268,15 @@ Every screen in the table below was mocked up before it was built.
 - **macOS uses the Apple GPU through PyTorch's MPS backend**, fp16 for embeddings and bf16 for speech when the Mac supports it. If an operation fails on MPS, that recording is retried on the CPU and the model stays on the CPU until it unloads. `DAYBOOK_DEVICE=cpu` forces the CPU. `install.sh` builds a small app bundle in `~/Applications` with a microphone usage description.
 - **CI runs on GitHub Actions** (the repository is public): ruff and pytest on Windows and macOS, `install.sh` on a Mac, and the UI type check and build. A manual run also transcribes a sample spoken with the Mac's `say` command, to check speech on a Mac CPU. The Mac build has only been checked this way, not used day to day.
 
+### Security review (December 2026)
+A review of the whole app after phase 4 found no way in from outside, and four things to tighten. All four are fixed and covered by `tests/test_security.py`.
+- **The Claude address only accepts Anthropic's API or this computer.** The API key goes with every request, so `anthropic_base_url` can't be pointed anywhere else, whether through the settings API, a hand-edited `settings.json` or one inside a restored backup. A local address stays allowed so the demo and tests can point at a dead port.
+- **Paths from the database are contained.** Audio and note paths are resolved and must stay inside `audio/` (with an audio extension) or `notes/` (`.md`) before Daybook serves, transcribes or deletes them. A tampered database can't make the expiry job or Trash delete other files.
+- **The window can't reach the internet.** Every response carries a content security policy (`default-src 'self'`, images only from Daybook, `connect-src 'self'`), sent as a header so the Vite dev server is unaffected. Chat shows an image in an answer as its description instead of loading it, which closes a way for planted text in a transcript to send journal content out through an image address.
+- **Only Daybook's own page can call the API.** Requests a browser marks as cross-site or same-site (`Sec-Fetch-Site`) are refused, and the token is only accepted in a URL for audio playback, which can't send headers. This matters most for the developer setup, where the token is the fixed `dev`.
+- **Restoring is staged and reversible.** A backup is treated as untrusted: only the database, settings, `notes/` and `audio/` are taken from it; the database must pass `PRAGMA quick_check`; settings are re-validated. Only then is the current journal moved aside, and if moving files fails partway, it's put back. A failed restore leaves a note that Settings shows.
+- **The repository:** actions are pinned to exact commits, Dependabot keeps them and the dependencies current, and `SECURITY.md` explains how to report a problem privately.
+
 ## Open questions
 - **Name:** "Daybook" is a placeholder.
 - **Claude model per task, and cost:** to estimate once the prompts exist.

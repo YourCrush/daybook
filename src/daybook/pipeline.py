@@ -199,8 +199,8 @@ class Pipeline:
         self.db.update_entry(entry["id"], status=TRANSCRIBING)
         if not entry["audio_path"]:
             raise RuntimeError("This entry has no audio to transcribe.")
-        audio_file = self.paths.root / entry["audio_path"]
-        if not audio_file.exists():
+        audio_file = self.paths.audio_file(entry["audio_path"])
+        if audio_file is None or not audio_file.exists():
             raise RuntimeError("The audio file for this entry is missing.")
         samples = decode_mono_16k(audio_file)
         with self._gpu_lock:

@@ -178,7 +178,8 @@ def test_requests_need_token_and_local_host(client):
     assert client.get("/api/status").status_code == 200
     assert client.get("/api/status", headers={"X-Daybook-Token": "wrong"}).status_code == 401
     assert client.get("/api/status", headers={"Host": "evil.example"}).status_code == 403
-    assert client.get(f"/api/status?token={TOKEN}", headers={"X-Daybook-Token": ""}).status_code == 200
+    # A token in the URL only works for audio (see test_security.py).
+    assert client.get(f"/api/status?token={TOKEN}", headers={"X-Daybook-Token": ""}).status_code == 401
 
 
 def test_upload_rejects_unknown_files(client, tmp_path):
