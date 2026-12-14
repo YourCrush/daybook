@@ -35,9 +35,9 @@ A personal, single-user desktop app you talk to about your day. It records you (
 - A global hotkey to start and stop recording from anywhere.
 
 ## Hardware and environment
-- Windows 11, 64 GB DDR5 RAM.
-- GPU: RTX 3080 Ti (12 GB) now, RTX 5080 (16 GB) soon. Blackwell (the 5080) needs a PyTorch build for CUDA 12.8 or later.
-- Already installed: Node 22, Git, Docker. Not installed: Python, ffmpeg. The design avoids needing either as a manual install.
+- Built and tested on Windows 11 with an NVIDIA RTX 3080 Ti (12 GB). Blackwell cards (RTX 50 series) need a PyTorch build for CUDA 12.8 or later, which the pinned cu130 wheels are.
+- macOS on Apple Silicon is supported too (see the phase 4 decisions). Linux works for development.
+- Setup needs no Python, CUDA toolkit or ffmpeg installed beforehand.
 - Maintained with Claude Code. Every technology choice favors mature, well-documented, actively maintained projects.
 
 ## Architecture
@@ -186,7 +186,7 @@ You tick the proposals you want, then apply them. Every applied operation is wri
 
 ## Screens
 
-GUI mockups: https://claude.ai/artifact/CqZmX1sxQjYjxsEjLj8ywi. Every screen in the table below is mocked up, plus the shared sidebar.
+Every screen in the table below was mocked up before it was built.
 
 **Visual direction in the mockups:**
 - Cool mist ground (`#EEF1F0`), white panels, deep slate ink (`#18242B`), and one cobalt accent (`#2443C8`) for recording and primary actions.
