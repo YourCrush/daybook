@@ -21,6 +21,12 @@ updates:
       python:
         patterns: ["*"]
     open-pull-requests-limit: 3
+    # PyTorch is pinned on purpose (torchaudio's last release is 2.11, and the
+    # CUDA build must match). Upgrading it is a deliberate change, made by hand;
+    # Dependabot alerts still report any vulnerability in it.
+    ignore:
+      - dependency-name: torch
+      - dependency-name: torchaudio
 
   # The UI's packages (frontend/package.json and package-lock.json).
   - package-ecosystem: npm
