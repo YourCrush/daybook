@@ -15,7 +15,7 @@ You need Windows 10 or 11, an NVIDIA GPU with about 5 GB free memory (it also ru
    powershell -ExecutionPolicy Bypass -File .\install.ps1
    ```
 
-   This installs [uv](https://docs.astral.sh/uv/) if needed, creates a private Python environment in `.venv`, downloads the speech model (about 4 GB, once), and adds **Daybook** to your desktop. You don't need admin rights. It doesn't change system Python, CUDA, drivers, WSL or Docker.
+   This installs [uv](https://docs.astral.sh/uv/) if needed, creates a private Python environment in `.venv`, downloads the speech and search models (about 5.5 GB, once), and adds **Daybook** to your desktop. You don't need admin rights. It doesn't change system Python, CUDA, drivers, WSL or Docker.
 3. Open Daybook. In **Settings**, paste your Claude API key. It is stored in Windows Credential Manager, not in a file.
 
 Options: `-NoShortcut` skips the desktop shortcut. `-SkipModel` waits until the first recording to download the model. `-Model cohere-transcribe-2-nano` picks the smaller model.

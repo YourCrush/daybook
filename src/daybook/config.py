@@ -31,6 +31,8 @@ def default_data_dir() -> Path:
 class ModelSettings(BaseModel):
     correction: str = DEFAULT_MODEL
     understanding: str = DEFAULT_MODEL
+    topics: str = DEFAULT_MODEL
+    chat: str = DEFAULT_MODEL
 
 
 class Settings(BaseModel):
@@ -41,6 +43,8 @@ class Settings(BaseModel):
     )
     # Language hint for transcription; None lets the model detect it.
     language: str | None = "en"
+    # Local embedding model for "similar meaning" search; "fake" is for tests.
+    embedder: Literal["qwen3-embedding-0.6b", "fake"] = "qwen3-embedding-0.6b"
     # Free GPU memory when the transcription model has been idle this long.
     unload_after_minutes: int = Field(default=5, ge=1, le=240)
     audio_retention_days: int = Field(default=60, ge=1, le=3650)

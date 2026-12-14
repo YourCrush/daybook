@@ -14,21 +14,19 @@ import time
 
 import numpy as np
 
+from ..models import MODELS, load_pretrained
 from .base import Transcript, Word
 
 log = logging.getLogger(__name__)
 
-MODEL_IDS = {
-    "cohere-transcribe-2": "CohereLabs/cohere-transcribe-2.0",
-    "cohere-transcribe-2-nano": "CohereLabs/cohere-transcribe-2.0-nano",
-}
 SUPPORTED_LANGUAGES = {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}
 
 
 class CohereTranscriber:
     def __init__(self, variant: str = "cohere-transcribe-2", unload_after_s: float = 300):
         self.name = variant
-        self.model_id = MODEL_IDS[variant]
+        self.ref = MODELS[variant]
+        self.model_id = self.ref.repo
         self.unload_after_s = unload_after_s
         self._lock = threading.RLock()
         self._model = None
@@ -52,8 +50,8 @@ class CohereTranscriber:
             t0 = time.monotonic()
             self._device = "cuda" if torch.cuda.is_available() else "cpu"
             dtype = torch.bfloat16 if self._device == "cuda" else torch.float32
-            self._processor = AutoProcessor.from_pretrained(self.model_id)
-            self._model = AutoModelForSpeechSeq2Seq.from_pretrained(self.model_id, dtype=dtype)
+            self._processor = load_pretrained(self.ref, AutoProcessor.from_pretrained)
+            self._model = load_pretrained(self.ref, AutoModelForSpeechSeq2Seq.from_pretrained, dtype=dtype)
             self._model.to(self._device)
             self._model.eval()
             log.info("Loaded %s on %s in %.1fs", self.model_id, self._device, time.monotonic() - t0)

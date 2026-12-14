@@ -11,6 +11,7 @@ import logging
 import secrets as pysecrets
 import shutil
 import tempfile
+import threading
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -22,12 +23,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, credentials
+from . import topics as topics_mod
+from .chat import ChatBusy, ChatService
 from .config import Paths, SettingsStore
 from .db import Database, now_iso, to_json
 from .ingest import IngestError, from_recording, from_upload
+from .llm import LLMError, NoApiKey
 from .mirror import Mirror
 from .pipeline import ACTIVE, Pipeline
 from .recorder import Recorder, list_input_devices
+from .search import Filters, search
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +47,7 @@ class AppState:
     pipeline: Pipeline
     recorder: Recorder
     mirror: Mirror
+    chat: ChatService
     token: str
     port: int = 0
 
@@ -67,6 +73,23 @@ class EntryPatch(BaseModel):
 class TodoPatch(BaseModel):
     done: bool | None = None
     text: str | None = None
+
+
+class TopicPatch(BaseModel):
+    name: str | None = None
+    parent_id: int | None = None
+    description: str | None = None
+    kind: str | None = None
+
+
+class AskIn(BaseModel):
+    question: str
+    chat_id: int | None = None
+
+
+class ChatPatch(BaseModel):
+    title: str | None = None
+    pinned: bool | None = None
 
 
 class VocabIn(BaseModel):
@@ -359,6 +382,7 @@ def create_app(state: AppState) -> FastAPI:
             fields["transcript_edited_at"] = now_iso()
         db.update_entry(entry_id, **fields)
         state.mirror.write_entry(entry_id)
+        pipeline.reindex(entry_id)
         return get_entry(entry_id)
 
     @app.post("/api/entries/{entry_id}/retry")
@@ -378,12 +402,14 @@ def create_app(state: AppState) -> FastAPI:
         """Moves the entry to Trash. Nothing is deleted; it can be restored."""
         db.update_entry(entry_id, deleted_at=now_iso())
         state.mirror.remove_entry(entry_id)
+        pipeline.vectors.invalidate()
         return {"ok": True, "trashed": entry_id}
 
     @app.post("/api/entries/{entry_id}/restore")
     def restore_entry(entry_id: str) -> dict:
         db.update_entry(entry_id, deleted_at=None)
         state.mirror.write_entry(entry_id)
+        pipeline.vectors.invalidate()
         return {"ok": True}
 
     @app.get("/api/entries/{entry_id}/audio")
@@ -428,17 +454,123 @@ def create_app(state: AppState) -> FastAPI:
             state.mirror.write_entry(row["entry_id"])
         return db.one("SELECT id, text, due_date, done_at FROM todos WHERE id = ?", (todo_id,))
 
-    # ---- topics (basic; the full Topics screen is phase 2) ------------------
+    # ---- search -------------------------------------------------------------
+
+    @app.post("/api/search/warm")
+    def warm_search() -> dict:
+        """The Search page calls this on open, so the model is loaded by the first query."""
+
+        def warm() -> None:
+            try:
+                embedder = pipeline.embedder()
+                embedder.embed_query("warm up")
+                pipeline.vectors.load(embedder.name)
+            except Exception:
+                log.exception("Couldn't warm up search")
+
+        threading.Thread(target=warm, name="warm-search", daemon=True).start()
+        return {"ok": True}
+
+    @app.get("/api/search")
+    def search_notes(
+        q: str,
+        exact: bool = False,
+        days: int | None = None,
+        topic_id: int | None = None,
+        mood: str | None = None,
+        has_todos: bool = False,
+    ) -> dict:
+        return search(
+            db, None if exact else pipeline.embedder(), pipeline.vectors, q, exact=exact,
+            filters=Filters(days=days, topic_id=topic_id, mood=mood, has_todos=has_todos),
+        )
+
+    # ---- topics -------------------------------------------------------------
 
     @app.get("/api/topics")
-    def topics() -> list[dict]:
-        return db.all(
-            """SELECT t.id, t.name, t.kind, t.description, p.name AS parent,
-                      (SELECT count(*) FROM entry_topics et JOIN entries e ON e.id = et.entry_id
-                        WHERE et.topic_id = t.id AND e.deleted_at IS NULL) AS entry_count
-               FROM topics t LEFT JOIN topics p ON p.id = t.parent_id
-               WHERE t.deleted_at IS NULL AND t.archived_at IS NULL ORDER BY entry_count DESC, t.name"""
-        )
+    def topics(days: int | None = None) -> list[dict]:
+        return topics_mod.list_topics(db, days)
+
+    @app.get("/api/topics/graph")
+    def topic_graph(days: int | None = None) -> dict:
+        return topics_mod.graph(db, days)
+
+    @app.get("/api/topics/{topic_id}")
+    def topic(topic_id: int) -> dict:
+        t = topics_mod.detail(db, topic_id)
+        if t is None:
+            raise HTTPException(404, "No such topic.")
+        return t
+
+    @app.patch("/api/topics/{topic_id}")
+    def patch_topic(topic_id: int, body: TopicPatch) -> dict:
+        given = body.model_fields_set
+        try:
+            return topics_mod.update(
+                db, state.mirror, topic_id,
+                name=body.name if "name" in given else None,
+                parent_id=body.parent_id if "parent_id" in given else "unchanged",
+                description=body.description if "description" in given else None,
+                kind=body.kind if "kind" in given else None,
+            )
+        except topics_mod.TopicError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.post("/api/topics/{topic_id}/summary")
+    def summarize_topic(topic_id: int) -> dict:
+        try:
+            t = topics_mod.summarize(
+                db, pipeline.llm, model=state.settings.get().models.topics, topic_id=topic_id
+            )
+        except topics_mod.TopicError as e:
+            raise HTTPException(404, str(e)) from e
+        except (NoApiKey, LLMError) as e:
+            raise HTTPException(409, str(e)) from e
+        state.mirror.write_topic(topic_id)
+        return t
+
+    # ---- chat ---------------------------------------------------------------
+
+    @app.get("/api/chats")
+    def chats() -> list[dict]:
+        return state.chat.list_chats()
+
+    @app.post("/api/chats/ask")
+    def ask(body: AskIn) -> dict:
+        try:
+            return state.chat.ask(body.chat_id, body.question)
+        except ChatBusy as e:
+            raise HTTPException(409, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.get("/api/chats/{chat_id}")
+    def chat(chat_id: int) -> dict:
+        c = state.chat.get_chat(chat_id)
+        if c is None:
+            raise HTTPException(404, "No such chat.")
+        return c
+
+    @app.patch("/api/chats/{chat_id}")
+    def patch_chat(chat_id: int, body: ChatPatch) -> dict:
+        fields: dict[str, Any] = {}
+        if body.title is not None and body.title.strip():
+            fields["title"] = body.title.strip()
+        if body.pinned is not None:
+            fields["pinned"] = int(body.pinned)
+        state.chat.update_chat(chat_id, **fields)
+        return chat(chat_id)
+
+    @app.delete("/api/chats/{chat_id}")
+    def trash_chat(chat_id: int) -> dict:
+        """Moves the chat to Trash; it can be restored."""
+        state.chat.update_chat(chat_id, deleted_at=now_iso())
+        return {"ok": True, "trashed": chat_id}
+
+    @app.post("/api/chats/{chat_id}/restore")
+    def restore_chat(chat_id: int) -> dict:
+        state.chat.update_chat(chat_id, deleted_at=None)
+        return {"ok": True}
 
     # ---- vocabulary -------------------------------------------------------
 

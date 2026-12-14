@@ -65,12 +65,12 @@ A personal, single-user desktop app you talk to about your day. It records you (
 | Backend | **FastAPI** + Uvicorn | Bound to `127.0.0.1` only. |
 | App window | **pywebview** | A native window using Microsoft Edge WebView2, which ships with Windows 11. Closing the window stops the backend. |
 | UI | **React + TypeScript + Vite**, Tailwind CSS | Built to static files that the backend serves. Node is needed only for development, not for running the app. |
-| Graph view | **sigma.js + graphology** (WebGL) | Stays smooth with thousands of nodes. Cytoscape.js is the fallback. |
-| Database | **SQLite** | FTS5 for keyword search, **sqlite-vec** for vector search. A single file. |
+| Graph view | **d3-force + SVG** | Accessible nodes; fine at hundreds of topics (see phase 2 decisions). |
+| Database | **SQLite** | FTS5 for keyword search; vectors as BLOBs searched with numpy. A single file. |
 | Audio decoding | **PyAV** | Bundles FFmpeg libraries, so there's no separate ffmpeg install. Handles iPhone `.m4a`. |
 | Recording | **sounddevice** (PortAudio) | Recording happens in the backend rather than the WebView. That avoids WebView mic-permission quirks and makes a global hotkey possible later. |
 | Transcription | **Cohere Transcribe 2 (2B)** via Hugging Face Transformers, on the GPU | See below. |
-| Embeddings | A small local sentence-embedding model on the GPU | Chosen at build time from the current open leaderboard. |
+| Embeddings | **Qwen3-Embedding-0.6B** on the local GPU | Apache-2.0, small, strong on retrieval benchmarks. |
 | Language model | **Claude API** (Anthropic Python SDK) | Correction, summaries, tagging, follow-ups, chat, rollups and tidy-up. Model per task is configurable. Uses prompt caching for the vocabulary list and topic index. |
 
 ### Transcription
@@ -236,6 +236,16 @@ GUI mockups: https://claude.ai/artifact/CqZmX1sxQjYjxsEjLj8ywi. Every screen in 
 - **Local API security.** The server listens only on 127.0.0.1 on a random port. Every request needs a per-launch token, and the Host header must be 127.0.0.1 or localhost to block DNS rebinding.
 - **Claude calls** use structured outputs, with the server-side refusal fallback enabled. Both tasks default to Claude Opus 5.5: vocabulary correction at low effort, summarizing and filing at medium. Each task's model can be changed in Settings, and every call's token usage is logged and shown there.
 - **Processing resumes on its own.** Each entry's next step is worked out from what it already has. A crash, a missing API key or a failed step resumes or retries from that step without redoing the earlier ones.
+
+### Decisions made while building phase 2
+- **Embedding model: Qwen3-Embedding-0.6B** (Apache-2.0, ungated, 1.2 GB, about 1.5 GB of GPU memory in fp16). It loads on first use and unloads after the same idle time as the speech model. Jina v5 small was ruled out by its non-commercial license, and EmbeddingGemma because it's gated.
+- **Models are pinned to exact Hugging Face revisions** and load from the local cache first. A new upload on the Hub can no longer trigger a surprise 4 GB download at launch. Upgrading a model is a deliberate change to `models.py`.
+- **Vectors live in SQLite as plain BLOBs, searched with numpy in memory, not sqlite-vec.** At journal scale (tens of thousands of passages), a brute-force dot product takes milliseconds. This avoids a native extension that would complicate setup.
+- **Search is hybrid.** Word search (FTS5 with stemming) over transcript lines, titles and summaries is merged with meaning search over passages (the summary, plus runs of about 600 characters of transcript) by reciprocal-rank fusion. Entries containing every typed word rank first. Each result is labelled "Matches the word" or "Similar meaning" and opens at the matching line. "Exact words only" turns meaning search off and requires every word.
+- **A topic's counts and mentions include its sub-topics.** Health covers Gym and Dentist even when no entry names Health itself.
+- **Graph: d3-force layout drawn as SVG, not sigma.js.** Topic counts will stay in the hundreds, and SVG nodes can be real buttons for keyboard and screen-reader use. The layout is computed once per data change, then drawn statically, so nothing drifts while you read it.
+- **Topic summaries are written on demand.** Opening a topic whose mentions changed since its last summary asks Claude for a new one (low effort, about half a cent). Topics with a single mention don't get one.
+- **Chat uses Claude's search-result citations.** Each passage Claude reads is a `search_result` block whose source names the entry and line, so every citation points to an exact transcript line. Chat is a manual tool loop: search_notes, get_entry, get_topic, list_topics, list_todos and get_mood_series, at most 10 rounds. Turns are stored exactly as returned and replayed unchanged.
 
 ## Open questions
 - **Spoken follow-up questions:** text-only for now; is voice worth adding later?

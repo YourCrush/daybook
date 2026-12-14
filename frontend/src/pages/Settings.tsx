@@ -134,28 +134,24 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
         title="Claude models"
         description="Which Claude model does each job. Cheaper models cost less per entry; see your usage below."
       >
-        <Row label="Fixing names and terms">
-          <select className={select} value={settings.models.correction} onChange={(e) => update({ models: { correction: e.target.value } })}>
-            {MODELS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </Row>
-        <Row label="Summaries, to-dos and topics">
-          <select
-            className={select}
-            value={settings.models.understanding}
-            onChange={(e) => update({ models: { understanding: e.target.value } })}
-          >
-            {MODELS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </Row>
+        {(
+          [
+            ["correction", "Fixing names and terms"],
+            ["understanding", "Summaries, to-dos and topics"],
+            ["topics", "Topic summaries"],
+            ["chat", "Chat answers"],
+          ] as const
+        ).map(([task, label]) => (
+          <Row key={task} label={label}>
+            <select className={select} value={settings.models[task]} onChange={(e) => update({ models: { [task]: e.target.value } })}>
+              {MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </Row>
+        ))}
         <UsageTable />
       </Section>
 
@@ -436,7 +432,7 @@ function UsageTable() {
         {rows.map((r) => (
           <tr key={`${r.month}-${r.task}-${r.model}`} className="border-t border-line-soft tabular-nums">
             <td className="py-1.5 pr-3">{r.month}</td>
-            <td className="py-1.5 pr-3">{r.task === "correction" ? "Fixing terms" : "Summaries and topics"}</td>
+            <td className="py-1.5 pr-3">{TASK_LABELS[r.task] ?? r.task}</td>
             <td className="py-1.5 pr-3">{r.model}</td>
             <td className="py-1.5 pr-3 text-right">{fmt(r.calls)}</td>
             <td className="py-1.5 pr-3 text-right">{fmt(r.input_tokens)}</td>
@@ -448,3 +444,10 @@ function UsageTable() {
     </table>
   );
 }
+
+const TASK_LABELS: Record<string, string> = {
+  correction: "Fixing terms",
+  understanding: "Summaries and topics",
+  topic_summary: "Topic summaries",
+  chat: "Chat",
+};

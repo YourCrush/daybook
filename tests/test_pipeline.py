@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from conftest import TOKEN, run_pending, understanding, upload
 
-from daybook.db import Database
+from daybook.db import MIGRATIONS, Database
 from daybook.processing import Correction, CorrectionResult, apply_corrections
 from daybook.retention import expire_audio
 
@@ -12,7 +12,7 @@ from daybook.retention import expire_audio
 def test_migrations_are_idempotent(tmp_path):
     db = Database(tmp_path / "x.db")
     Database(tmp_path / "x.db")  # second open must not re-run migrations
-    assert db.one("PRAGMA user_version")["user_version"] == 1
+    assert db.one("PRAGMA user_version")["user_version"] == len(MIGRATIONS)
 
 
 def test_apply_corrections_whole_words_only():

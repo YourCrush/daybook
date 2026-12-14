@@ -22,16 +22,30 @@ class FakeLLM:
     def __init__(self):
         self.responses: dict[str, list] = {"correction": [], "understanding": []}
         self.calls: list[dict] = []
+        # Chat turns: each is a dict, or a function of the messages that returns one.
+        self.turns: list = []
 
     def structured(self, *, task, model, system, user, schema, **kwargs):
         self.calls.append({"task": task, "model": model, "system": system, "user": user})
-        queued = self.responses[task]
+        queued = self.responses.setdefault(task, [])
         if queued:
             value = queued.pop(0)
             return value if isinstance(value, schema) else schema.model_validate(value)
         if schema is CorrectionResult:
             return CorrectionResult(corrections=[])
         raise AssertionError(f"No fake response queued for {task}")
+
+    def stream_turn(self, *, task, model, system, tools, messages, on_text=None, **kwargs):
+        self.calls.append({"task": task, "model": model, "messages": messages})
+        if not self.turns:
+            raise AssertionError("No fake chat turn queued")
+        turn = self.turns.pop(0)
+        turn = turn(messages) if callable(turn) else turn
+        if on_text:
+            for block in turn["content"]:
+                if block["type"] == "text":
+                    on_text(block["text"])
+        return turn | {"model": model}
 
     def client(self):
         raise AssertionError("tests must not reach the real API")
@@ -51,7 +65,7 @@ def state(tmp_path, api_key):
     paths = Paths(tmp_path / "Daybook")
     paths.ensure()
     st = build_state(paths, TOKEN)
-    st.settings.update({"transcriber": "fake"})
+    st.settings.update({"transcriber": "fake", "embedder": "fake"})
     fake = FakeLLM()
     st.pipeline.llm = fake
     st.fake_llm = fake
@@ -112,6 +126,9 @@ def run_pending(state) -> None:
     """Process queued entries synchronously instead of on the worker thread."""
     q = state.pipeline._queue
     while not q.empty():
-        entry_id = q.get()
-        state.pipeline._queued.discard(entry_id)
-        state.pipeline.process(entry_id)
+        job, entry_id = q.get()
+        state.pipeline._queued.discard((job, entry_id))
+        if job == "process":
+            state.pipeline.process(entry_id)
+        else:
+            state.pipeline._index(entry_id)

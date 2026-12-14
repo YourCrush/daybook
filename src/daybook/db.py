@@ -163,9 +163,69 @@ MIGRATIONS: list[str] = [
         VALUES (new.rowid, new.title, new.summary, new.transcript);
     END;
     """,
+    # 2: search (segment keywords + meaning chunks), topic summaries, chat
+    """
+    ALTER TABLE entries ADD COLUMN indexed_at TEXT;
+
+    CREATE VIRTUAL TABLE segments_fts USING fts5(
+        text, content='entry_segments', content_rowid='rowid', tokenize='porter unicode61'
+    );
+    INSERT INTO segments_fts(rowid, text) SELECT rowid, text FROM entry_segments;
+    CREATE TRIGGER segments_fts_ai AFTER INSERT ON entry_segments BEGIN
+        INSERT INTO segments_fts(rowid, text) VALUES (new.rowid, new.text);
+    END;
+    CREATE TRIGGER segments_fts_ad AFTER DELETE ON entry_segments BEGIN
+        INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+    END;
+    CREATE TRIGGER segments_fts_au AFTER UPDATE OF text ON entry_segments BEGIN
+        INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+        INSERT INTO segments_fts(rowid, text) VALUES (new.rowid, new.text);
+    END;
+
+    -- Passages embedded for meaning search: the entry summary, plus runs of
+    -- consecutive transcript segments [seg_start, seg_end].
+    CREATE TABLE chunks (
+        id         INTEGER PRIMARY KEY,
+        entry_id   TEXT NOT NULL REFERENCES entries(id),
+        kind       TEXT NOT NULL,
+        seg_start  INTEGER,
+        seg_end    INTEGER,
+        text       TEXT NOT NULL,
+        model      TEXT NOT NULL,
+        embedding  BLOB NOT NULL
+    );
+    CREATE INDEX chunks_entry ON chunks(entry_id);
+
+    ALTER TABLE topics ADD COLUMN summary_mentions INTEGER;
+
+    CREATE TABLE chats (
+        id          INTEGER PRIMARY KEY,
+        title       TEXT NOT NULL,
+        pinned      INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL,
+        deleted_at  TEXT
+    );
+    -- content holds the exact API content blocks, so the conversation can be
+    -- continued unchanged; text and citations are what the UI shows.
+    CREATE TABLE chat_messages (
+        id          INTEGER PRIMARY KEY,
+        chat_id     INTEGER NOT NULL REFERENCES chats(id),
+        role        TEXT NOT NULL,
+        content     TEXT NOT NULL,
+        display     TEXT,
+        status      TEXT NOT NULL DEFAULT 'done',
+        error       TEXT,
+        created_at  TEXT NOT NULL
+    );
+    CREATE INDEX chat_messages_chat ON chat_messages(chat_id, id);
+    """,
 ]
 
-JSON_COLUMNS = {"waveform", "words", "corrections", "key_points", "people", "sounds_like", "payload"}
+JSON_COLUMNS = {
+    "waveform", "words", "corrections", "key_points", "people", "sounds_like", "payload",
+    "content", "display",
+}
 
 
 def now_iso() -> str:

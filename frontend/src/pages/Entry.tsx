@@ -10,7 +10,7 @@ import { EntryProblem, TodoCheck } from "./Today";
 
 const UNFINISHED = new Set(["queued", "transcribing", "correcting", "understanding"]);
 
-export default function EntryPage({ id }: { id: string }) {
+export default function EntryPage({ id, segment = null }: { id: string; segment?: number | null }) {
   const [polling, setPolling] = useState(true);
   const { data: e, error, refresh, setData } = usePolled(() => api.get<EntryDetail>(`/api/entries/${id}`), 2000, polling);
   const [editing, setEditing] = useState(false);
@@ -139,7 +139,7 @@ export default function EntryPage({ id }: { id: string }) {
                   )}
                 </Panel>
               )}
-              {(e.segments.length > 0 || e.transcript) && <Transcript e={e} />}
+              {(e.segments.length > 0 || e.transcript) && <Transcript e={e} target={segment} />}
             </article>
 
             <aside className="flex min-w-[260px] flex-[1_1_280px] flex-col gap-5">
@@ -152,7 +152,7 @@ export default function EntryPage({ id }: { id: string }) {
                       .map((t, i, all) => (
                         <a
                           key={t.id}
-                          href="#/topics"
+                          href={`#/topics?id=${t.id}`}
                           className={`flex justify-between gap-3 py-[9px] text-ink no-underline hover:text-accent ${i < all.length - 1 ? "border-b border-line-soft" : ""}`}
                         >
                           <span>
@@ -170,7 +170,9 @@ export default function EntryPage({ id }: { id: string }) {
                       {e.topics
                         .filter((t) => t.kind === "person")
                         .map((t) => (
-                          <Chip key={t.id}>{t.name}</Chip>
+                          <Chip key={t.id} href={`#/topics?id=${t.id}`}>
+                            {t.name}
+                          </Chip>
                         ))}
                     </div>
                   )}
@@ -217,11 +219,25 @@ export default function EntryPage({ id }: { id: string }) {
 
 // ---- transcript with click-to-play ------------------------------------------------
 
-function Transcript({ e }: { e: EntryDetail }) {
+function Transcript({ e, target }: { e: EntryDetail; target: number | null }) {
   const audio = useRef<HTMLAudioElement>(null);
+  const targetRef = useRef<HTMLParagraphElement>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const total = e.duration_s ?? 0;
+
+  // Opened from a search result or chat citation: show that line, cued up to play.
+  useEffect(() => {
+    if (target == null) return;
+    targetRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const start = e.segments.find((s) => s.idx === target)?.start_s;
+    if (start != null && audio.current) {
+      audio.current.currentTime = Math.max(0, start - 0.15);
+      setTime(start);
+    }
+    // Only when the target changes, not on every poll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target]);
 
   const seek = (seconds: number) => {
     const a = audio.current;
@@ -279,7 +295,13 @@ function Transcript({ e }: { e: EntryDetail }) {
       <div className="flex flex-col gap-1 px-[18px] pt-4 pb-2 font-serif text-base leading-[1.7]">
         {e.segments.length > 0 ? (
           e.segments.map((s, i) => (
-            <p key={s.idx} className={`m-0 flex gap-3.5 rounded-[10px] px-3 py-2 ${i === current ? "bg-accent-soft" : ""}`}>
+            <p
+              key={s.idx}
+              ref={s.idx === target ? targetRef : undefined}
+              className={`m-0 flex gap-3.5 rounded-[10px] px-3 py-2 ${
+                i === current ? "bg-accent-soft" : s.idx === target && !playing ? "bg-[#FFF3CF]" : ""
+              }`}
+            >
               {s.start_s != null && e.has_audio ? (
                 <button
                   type="button"

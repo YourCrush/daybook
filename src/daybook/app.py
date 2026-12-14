@@ -23,8 +23,12 @@ from datetime import datetime
 
 import uvicorn
 
-from . import __version__
-from .api import AppState, create_app
+from . import (
+    __version__,
+    models,  # noqa: F401  (sets Hugging Face env quieting before imports)
+)
+from .api import WEB_DIR, AppState, create_app
+from .chat import ChatService
 from .config import Paths, SettingsStore, default_data_dir
 from .db import Database, now_iso
 from .ingest import IngestError, from_recording
@@ -45,6 +49,9 @@ def setup_logging(paths: Paths) -> None:
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     root.addHandler(handler)
+    # Network libraries log every request at INFO; keep only their problems.
+    for noisy in ("httpx", "httpcore", "huggingface_hub", "urllib3", "filelock"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     if sys.stderr:
         root.addHandler(logging.StreamHandler())
 
@@ -96,12 +103,13 @@ def build_state(paths: Paths, token: str) -> AppState:
                  u.cache_read_tokens, u.cache_write_tokens, now_iso()),
             )
 
-    llm = LLM(settings.get().anthropic_base_url, on_usage=record_usage)
+    llm = LLM(lambda: settings.get().anthropic_base_url, on_usage=record_usage)
     mirror = Mirror(db, paths.notes)
     pipeline = Pipeline(db, paths, settings, llm, mirror)
     return AppState(
         paths=paths, db=db, settings=settings, pipeline=pipeline,
-        recorder=Recorder(paths.tmp), mirror=mirror, token=token,
+        recorder=Recorder(paths.tmp), mirror=mirror, chat=ChatService(db, pipeline, settings),
+        token=token,
     )
 
 
@@ -123,17 +131,14 @@ def recover_recordings(state: AppState) -> None:
             log.exception("Couldn't recover %s; leaving it in place", wav.name)
 
 
-def download_model(variant: str) -> int:
-    from huggingface_hub import snapshot_download
+def download_models(variant: str) -> int:
+    from .models import EMBEDDING_MODEL, MODELS, download
 
-    from .transcribe.cohere import MODEL_IDS
-
-    if variant not in MODEL_IDS:
-        print(f"Unknown model {variant!r}. Choose one of: {', '.join(MODEL_IDS)}")
+    if variant not in MODELS or variant == EMBEDDING_MODEL:
+        print(f"Unknown speech model {variant!r}.")
         return 2
-    print(f"Downloading {MODEL_IDS[variant]} (a few GB, only needed once)...")
-    path = snapshot_download(MODEL_IDS[variant])
-    print(f"Model ready in {path}")
+    for key in (variant, EMBEDDING_MODEL):
+        print(f"Ready: {download(key)}")
     return 0
 
 
@@ -143,12 +148,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument(
         "--download-model", nargs="?", const="cohere-transcribe-2", metavar="VARIANT",
-        help="download the speech model now (used by the installer), then exit",
+        help="download the speech and search models now (used by the installer), then exit",
     )
     args = parser.parse_args(argv)
 
     if args.download_model:
-        return download_model(args.download_model)
+        return download_models(args.download_model)
 
     paths = Paths(default_data_dir())
     paths.ensure()
@@ -189,7 +194,13 @@ def main(argv: list[str] | None = None) -> int:
                 "Daybook", url, width=1440, height=940, min_size=(960, 640),
                 background_color="#EEF1F0", text_select=True,
             )
-            webview.start()
+            icon = WEB_DIR / "daybook.ico"
+            if sys.platform == "win32":
+                # Group the window under its own taskbar entry and icon, not Python's.
+                import ctypes
+
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Daybook.App")
+            webview.start(icon=str(icon) if icon.exists() else None)
     except KeyboardInterrupt:
         pass
     finally:

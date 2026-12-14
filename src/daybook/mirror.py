@@ -153,6 +153,8 @@ class Mirror:
             lines += [f"Part of [[{safe_name(t['parent_name'])}]]", ""]
         if t["description"]:
             lines += [t["description"], ""]
+        if t["summary"]:
+            lines += ["## Summary", "", t["summary"], ""]
         if children:
             lines += ["## Subtopics", ""] + [f"- [[{safe_name(c['name'])}]]" for c in children] + [""]
         lines += ["## Mentions", ""]

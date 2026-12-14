@@ -57,7 +57,7 @@ Write-Step "Checking the GPU"
 
 # 3. Speech model
 if (-not $SkipModel) {
-    Write-Step "Downloading the speech model ($Model)"
+    Write-Step "Downloading the speech and search models"
     & $python -m daybook.app --download-model $Model
     if ($LASTEXITCODE -ne 0) { throw "Model download failed. You can run this script again to retry." }
 }

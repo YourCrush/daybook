@@ -1,6 +1,6 @@
 """The processing pipeline: one background worker moves entries through stages.
 
-Stages: transcribe -> correct -> understand (and file) -> mirror.
+Stages: transcribe -> correct -> understand (and file) -> mirror -> search index.
 The next stage is worked out from what the entry already has, so a crash or
 restart resumes where it left off, and "Retry" simply re-queues the entry.
 """
@@ -16,6 +16,7 @@ from datetime import datetime
 from .audio import decode_mono_16k
 from .config import Paths, SettingsStore
 from .db import Database
+from .embeddings import Embedder, make_embedder
 from .llm import LLM, LLMError, NoApiKey
 from .mirror import Mirror
 from .processing import (
@@ -27,6 +28,7 @@ from .processing import (
     understand,
     vocabulary_terms,
 )
+from .search import VectorIndex, index_entry
 from .transcribe import Transcriber, make_transcriber, segments_from_words
 
 log = logging.getLogger(__name__)
@@ -44,11 +46,15 @@ class Pipeline:
         self.settings = settings
         self.llm = llm
         self.mirror = mirror
-        self._queue: queue.Queue[str] = queue.Queue()
-        self._queued: set[str] = set()
+        # Items are (job, entry_id); job is "process" or "index".
+        self._queue: queue.Queue[tuple[str, str]] = queue.Queue()
+        self._queued: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
         self._transcriber: Transcriber | None = None
         self._transcriber_key: tuple | None = None
+        self._embedder: Embedder | None = None
+        self._embedder_key: tuple | None = None
+        self.vectors = VectorIndex(db)
         self.current: str | None = None
         self._thread = threading.Thread(target=self._run, name="pipeline", daemon=True)
 
@@ -62,16 +68,31 @@ class Pipeline:
             ACTIVE,
         ):
             self.enqueue(row["id"])
+        # Finished entries not yet in the search index (e.g. from before search existed).
+        for row in self.db.all(
+            "SELECT id FROM entries WHERE deleted_at IS NULL AND status = ? AND indexed_at IS NULL"
+            " AND transcript IS NOT NULL ORDER BY recorded_at",
+            (DONE,),
+        ):
+            self.reindex(row["id"])
         self._thread.start()
 
     def enqueue(self, entry_id: str) -> None:
         with self._lock:
-            if entry_id in self._queued:
+            if ("process", entry_id) in self._queued:
                 return
-            self._queued.add(entry_id)
+            self._queued.add(("process", entry_id))
         if self.current != entry_id:
             self.db.update_entry(entry_id, status=QUEUED, error=None)
-        self._queue.put(entry_id)
+        self._queue.put(("process", entry_id))
+
+    def reindex(self, entry_id: str) -> None:
+        """Refresh an entry's search passages in the background (after edits)."""
+        with self._lock:
+            if ("index", entry_id) in self._queued:
+                return
+            self._queued.add(("index", entry_id))
+        self._queue.put(("index", entry_id))
 
     def retry_waiting_for_key(self) -> int:
         rows = self.db.all(
@@ -92,6 +113,16 @@ class Pipeline:
             self._transcriber_key = key
         return self._transcriber
 
+    def embedder(self) -> Embedder:
+        s = self.settings.get()
+        key = (s.embedder, s.unload_after_minutes)
+        if self._embedder is None or self._embedder_key != key:
+            if self._embedder is not None:
+                self._embedder.unload()
+            self._embedder = make_embedder(s.embedder, s.unload_after_minutes)
+            self._embedder_key = key
+        return self._embedder
+
     def transcriber_status(self) -> dict:
         if self._transcriber is None:
             return {"engine": self.settings.get().transcriber, "loaded": False, "loading": False}
@@ -101,14 +132,17 @@ class Pipeline:
 
     def _run(self) -> None:
         while True:
-            entry_id = self._queue.get()
+            job, entry_id = self._queue.get()
             with self._lock:
-                self._queued.discard(entry_id)
-            self.current = entry_id
+                self._queued.discard((job, entry_id))
+            self.current = entry_id if job == "process" else None
             try:
-                self.process(entry_id)
+                if job == "process":
+                    self.process(entry_id)
+                else:
+                    self._index(entry_id)
             except Exception:  # never let one entry kill the worker
-                log.exception("Unexpected error processing %s", entry_id)
+                log.exception("Unexpected error in %s for %s", job, entry_id)
             finally:
                 self.current = None
 
@@ -131,6 +165,7 @@ class Pipeline:
                 self._understand(entry)
             self.db.update_entry(entry_id, status=DONE, failed_stage=None, error=None)
             self.mirror.write_entry(entry_id)
+            self._index(entry_id)
         except NoApiKey as e:
             self.db.update_entry(entry_id, status=NEEDS_KEY, failed_stage=stage, error=str(e))
         except LLMError as e:
@@ -140,6 +175,14 @@ class Pipeline:
             self.db.update_entry(
                 entry_id, status=FAILED, failed_stage=stage, error=f"{type(e).__name__}: {e}"
             )
+
+    def _index(self, entry_id: str) -> None:
+        """Search indexing never fails an entry: on error it's retried at next start."""
+        try:
+            n = index_entry(self.db, self.embedder(), self.vectors, entry_id)
+            log.info("Indexed %s (%d passages)", entry_id, n)
+        except Exception:
+            log.exception("Couldn't index %s for search; will retry next start", entry_id)
 
     def _transcribe(self, entry: dict) -> None:
         self.db.update_entry(entry["id"], status=TRANSCRIBING)

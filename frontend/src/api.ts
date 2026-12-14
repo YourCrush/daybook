@@ -154,7 +154,8 @@ export interface Settings {
   unload_after_minutes: number;
   audio_retention_days: number;
   topic_strictness: number;
-  models: { correction: string; understanding: string };
+  models: { correction: string; understanding: string; topics: string; chat: string };
+  embedder: string;
   anthropic_base_url: string;
 }
 
@@ -172,11 +173,107 @@ export interface VocabWord {
   note: string | null;
 }
 
+export type TopicKind = "topic" | "person" | "place" | "project";
+
 export interface TopicListItem {
   id: number;
   name: string;
-  kind: string;
+  kind: TopicKind;
   description: string | null;
+  parent_id: number | null;
   parent: string | null;
   entry_count: number;
+  recent_count: number;
+  last_mentioned: string | null;
+}
+
+export interface TopicGraph {
+  nodes: TopicListItem[];
+  edges: { source: number; target: number; kind: "parent" | "cooccur" | "related"; weight: number }[];
+  entry_count: number;
+  first_date: string | null;
+}
+
+export interface TopicMention {
+  entry_id: string;
+  title: string | null;
+  recorded_at: string;
+  mood_valence: number | null;
+  mood_label: string | null;
+  excerpt: string | null;
+  start_s: number | null;
+  via: string | null;
+}
+
+export interface TopicDetail {
+  id: number;
+  name: string;
+  kind: TopicKind;
+  description: string | null;
+  parent_id: number | null;
+  summary: string | null;
+  summary_stale: boolean;
+  breadcrumb: { id: number; name: string }[];
+  children: (TopicRef & { entry_count: number })[];
+  related: (TopicRef & { weight: number })[];
+  aliases: string[];
+  entry_count: number;
+  first_mentioned: string | null;
+  last_mentioned: string | null;
+  mentions: TopicMention[];
+}
+
+export interface SearchResult {
+  id: string;
+  title: string | null;
+  recorded_at: string;
+  mood_valence: number | null;
+  mood_label: string | null;
+  original_filename: string | null;
+  match: "word" | "meaning";
+  snippet: string;
+  segment: number | null;
+  start_s: number | null;
+  topics: TopicRef[];
+}
+
+export interface SearchResponse {
+  query: string;
+  terms: string[];
+  results: SearchResult[];
+  topics: (TopicRef & { entry_count: number })[];
+}
+
+export interface Citation {
+  entry_id: string;
+  title: string | null;
+  recorded_at: string;
+  segment: number | null;
+  start_s: number | null;
+  cited_text: string;
+}
+
+export interface ChatMessage {
+  id: number;
+  role: "user" | "assistant";
+  status: "working" | "done" | "failed";
+  error: string | null;
+  created_at: string;
+  display: {
+    blocks: { text: string; citations: Citation[] }[];
+    steps?: string[];
+    entries_used?: string[];
+  } | null;
+}
+
+export interface ChatSummary {
+  id: number;
+  title: string;
+  pinned: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatDetail extends ChatSummary {
+  messages: ChatMessage[];
 }
