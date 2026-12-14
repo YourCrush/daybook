@@ -96,6 +96,20 @@ TOOLS = [
             },
         },
     },
+    {
+        "name": "list_rollups",
+        "description": "List the weekly, monthly and other rollups (write-ups of a period) with their date ranges and short summaries.",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "get_rollup",
+        "description": "Read one rollup in full: the period in short, a note per topic, mood, and what was carrying over.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"rollup_id": {"type": "integer"}},
+            "required": ["rollup_id"],
+        },
+    },
 ]
 
 TOOL_LABELS = {
@@ -105,6 +119,8 @@ TOOL_LABELS = {
     "list_topics": lambda i: "Looking over your topics",
     "list_todos": lambda i: "Checking your to-dos",
     "get_mood_series": lambda i: "Looking at your mood",
+    "list_rollups": lambda i: "Looking over your rollups",
+    "get_rollup": lambda i: "Reading a rollup",
 }
 
 
@@ -405,6 +421,12 @@ class ChatService:
             "topics": [t["name"] for t in topics],
             "todos": [{"text": t["text"], "due": t["due_date"], "done": bool(t["done_at"])} for t in todos],
         }
+        answers = self.db.all(
+            "SELECT question, answer FROM followups WHERE entry_id = ? AND status = 'answered' ORDER BY idx",
+            (entry_id,),
+        )
+        if answers:
+            info["follow_up_answers"] = [{"question": a["question"], "answer": a["answer"]} for a in answers]
         blocks = [{"type": "text", "text": json.dumps(info, ensure_ascii=False)}]
         if e["summary"]:
             blocks.append({
@@ -462,7 +484,7 @@ class ChatService:
         return [{"type": "text", "text": "\n".join(lines) or "No topics yet."}]
 
     def _tool_list_todos(self, status: str = "open", topic: str | None = None) -> list[dict]:
-        where = ["t.deleted_at IS NULL", "e.deleted_at IS NULL"]
+        where = ["t.deleted_at IS NULL", "(t.entry_id IS NULL OR e.deleted_at IS NULL)"]
         params: list = []
         if status == "open":
             where.append("t.done_at IS NULL")
@@ -475,14 +497,16 @@ class ChatService:
             where.append("t.topic_id = ?")
             params.append(topic_id)
         rows = self.db.all(
-            f"""SELECT t.text, t.due_date, t.done_at, tp.name AS topic, e.id AS entry_id
-                FROM todos t JOIN entries e ON e.id = t.entry_id LEFT JOIN topics tp ON tp.id = t.topic_id
-                WHERE {' AND '.join(where)} ORDER BY e.recorded_at DESC LIMIT 100""",
+            f"""SELECT t.text, t.notes, t.due_date, t.done_at, tp.name AS topic, t.entry_id
+                FROM todos t LEFT JOIN entries e ON e.id = t.entry_id LEFT JOIN topics tp ON tp.id = t.topic_id
+                WHERE {' AND '.join(where)} ORDER BY coalesce(e.recorded_at, t.created_at) DESC LIMIT 100""",
             tuple(params),
         )
         out = [
-            {"todo": r["text"], "due": r["due_date"], "done": r["done_at"][:10] if r["done_at"] else None,
-             "topic": r["topic"], "from_entry": self._entry_heading(r["entry_id"]), "entry_id": r["entry_id"]}
+            {"todo": r["text"], "notes": r["notes"], "due": r["due_date"],
+             "done": r["done_at"][:10] if r["done_at"] else None, "topic": r["topic"],
+             "from_entry": self._entry_heading(r["entry_id"]) if r["entry_id"] else "added by hand",
+             "entry_id": r["entry_id"]}
             for r in rows
         ]
         return [{"type": "text", "text": json.dumps(out, ensure_ascii=False) if out else "No to-dos match."}]
@@ -506,6 +530,26 @@ class ChatService:
             for r in rows
         ]
         return [{"type": "text", "text": json.dumps(out, ensure_ascii=False) if out else "No entries in that range."}]
+
+    def _tool_list_rollups(self) -> list[dict]:
+        rows = self.db.all(
+            "SELECT id, kind, start_date, end_date, title, content FROM rollups WHERE deleted_at IS NULL"
+            " ORDER BY start_date DESC LIMIT 60"
+        )
+        out = [
+            {"rollup_id": r["id"], "kind": r["kind"], "from": r["start_date"], "to": r["end_date"],
+             "title": r["title"], "short": (r["content"] or {}).get("short")}
+            for r in rows
+        ]
+        return [{"type": "text", "text": json.dumps(out, ensure_ascii=False) if out else "No rollups yet."}]
+
+    def _tool_get_rollup(self, rollup_id: int) -> list[dict]:
+        r = self.db.one("SELECT * FROM rollups WHERE id = ? AND deleted_at IS NULL", (rollup_id,))
+        if r is None:
+            return [{"type": "text", "text": f"No rollup with id {rollup_id}."}]
+        info = {"kind": r["kind"], "from": r["start_date"], "to": r["end_date"], "title": r["title"],
+                **(r["content"] or {}), "entry_ids": r["entry_ids"]}
+        return [{"type": "text", "text": json.dumps(info, ensure_ascii=False)}]
 
 
 def _title_from(question: str) -> str:

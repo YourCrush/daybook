@@ -37,6 +37,7 @@ from .mirror import Mirror
 from .pipeline import Pipeline
 from .recorder import Recorder
 from .retention import start_daily
+from .rollups import RollupService
 
 log = logging.getLogger("daybook")
 
@@ -124,7 +125,7 @@ def build_state(paths: Paths, token: str) -> AppState:
     return AppState(
         paths=paths, db=db, settings=settings, pipeline=pipeline,
         recorder=Recorder(paths.tmp), mirror=mirror, chat=ChatService(db, pipeline, settings),
-        token=token,
+        token=token, rollups=RollupService(db, settings, pipeline),
     )
 
 
@@ -186,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     recover_recordings(state)
     state.pipeline.start()
     start_daily(state.db, paths)
+    state.rollups.start()
 
     server = uvicorn.Server(
         uvicorn.Config(create_app(state), host="127.0.0.1", port=state.port, log_level="warning")

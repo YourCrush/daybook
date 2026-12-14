@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type EntrySummary, type RecorderStatus, type Settings, type Status, type TodayData, type Todo } from "../api";
 import { useDialogs } from "../components/Confirm";
 import { ProcessingSteps } from "../components/ProcessingSteps";
-import { Chip, MoodChip, Panel, Waveform } from "../components/ui";
+import { TodoCheck } from "../components/Todo";
+import { Button, Chip, MoodChip, Panel, Waveform } from "../components/ui";
 import { clock, duration, longDate, relativeDay, timestamp } from "../format";
 import { usePolled } from "../hooks";
 import { moodColor } from "../mood";
@@ -47,6 +48,33 @@ export default function TodayPage({ status, autoRecord, onChange }: { status: St
         <RecordCard autoRecord={autoRecord} onSaved={() => { refresh(); onChange(); }} />
         <UploadZone onUploaded={() => { refresh(); onChange(); }} />
       </div>
+
+      {(data?.followups ?? []).map((f) => (
+        <div
+          key={f.entry_id}
+          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-[18px] bg-accent-soft px-6 py-[18px] text-accent-dark"
+        >
+          <div className="min-w-0 flex-[1_1_420px]">
+            <div className="text-[13px] font-semibold">
+              {f.open_questions === 1 ? "A question" : `${f.open_questions} questions`} about “{f.title ?? "your entry"}”, {relativeDay(f.recorded_at)}
+            </div>
+            <p className="mt-1 mb-0 font-serif text-[17px] leading-snug text-ink">{f.first_question}</p>
+          </div>
+          <span className="flex gap-2">
+            <Button variant="primary" onClick={() => go(`followup/${f.entry_id}`)}>
+              Answer
+            </Button>
+            <Button
+              onClick={async () => {
+                await api.post(`/api/entries/${f.entry_id}/followups/finish`);
+                refresh();
+              }}
+            >
+              Not this time
+            </Button>
+          </span>
+        </div>
+      ))}
 
       {entries.length > 0 && <DayRibbon entries={entries} />}
 
@@ -496,57 +524,6 @@ function TodosPanel({ todos, total, onChange }: { todos: Todo[]; total: number; 
   );
 }
 
-export function TodoCheck({ todo, onChange, showSource = true }: { todo: Todo; onChange: () => void; showSource?: boolean }) {
-  const { toast } = useDialogs();
-  const [done, setDone] = useState(!!todo.done_at);
-  const toggle = async () => {
-    const next = !done;
-    setDone(next);
-    await api.patch(`/api/todos/${todo.id}`, { done: next });
-    if (next) {
-      toast("To-do ticked off.", {
-        label: "Undo",
-        run: async () => {
-          await api.patch(`/api/todos/${todo.id}`, { done: false });
-          setDone(false);
-          onChange();
-        },
-      });
-    }
-    onChange();
-  };
-  return (
-    <label className="flex cursor-pointer items-start gap-3 text-[15px] leading-[1.4]">
-      <input type="checkbox" checked={done} onChange={toggle} className="mt-px h-[18px] w-[18px] flex-none accent-accent" />
-      <span className={done ? "text-muted line-through" : ""}>
-        {todo.text}
-        {(showSource || todo.due_date) && (
-          <span className="block text-[13px] text-muted no-underline">
-            {todo.due_date ? `Due ${new Date(`${todo.due_date}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}` : ""}
-            {todo.due_date && showSource && todo.recorded_at ? ", from " : ""}
-            {showSource && todo.recorded_at && todo.entry_id ? (
-              <>
-                {todo.due_date ? "" : "From "}
-                <span
-                  role="link"
-                  tabIndex={0}
-                  className="text-accent hover:underline"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    go(`entry/${todo.entry_id}`);
-                  }}
-                >
-                  {relativeDay(todo.recorded_at)}
-                </span>
-              </>
-            ) : null}
-          </span>
-        )}
-      </span>
-    </label>
-  );
-}
-
 function TopicsTodayPanel({ topics }: { topics: TodayData["topics"] }) {
   const created = topics.filter((t) => t.is_new);
   return (
@@ -571,3 +548,5 @@ function TopicsTodayPanel({ topics }: { topics: TodayData["topics"] }) {
     </Panel>
   );
 }
+
+export { TodoCheck } from "../components/Todo";

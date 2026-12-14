@@ -4,11 +4,16 @@ import { Sidebar } from "./components/Sidebar";
 import { usePolled } from "./hooks";
 import ChatPage from "./pages/Chat";
 import EntryPage from "./pages/Entry";
+import FollowUpPage from "./pages/FollowUp";
+import MoodPage from "./pages/Mood";
+import RollupsPage from "./pages/Rollups";
 import SearchPage from "./pages/Search";
 import SettingsPage from "./pages/Settings";
 import TodayPage from "./pages/Today";
 import TodosPage from "./pages/Todos";
+import TidyPage from "./pages/Tidy";
 import TopicsPage from "./pages/Topics";
+import TrashPage from "./pages/Trash";
 import { useRoute } from "./router";
 
 export default function App() {
@@ -23,6 +28,9 @@ export default function App() {
     const seg = params.get("seg");
     content = <EntryPage key={parts[1]} id={parts[1]} segment={seg != null ? Number(seg) : null} />;
     active = "today";
+  } else if (page === "followup" && parts[1]) {
+    content = <FollowUpPage key={parts[1]} id={parts[1]} />;
+    active = "today";
   } else if (page === "settings") {
     content = <SettingsPage status={status} onChange={refreshStatus} />;
   } else if (page === "topics") {
@@ -33,6 +41,16 @@ export default function App() {
     content = <SearchPage params={params} />;
   } else if (page === "chat") {
     content = <ChatPage chatId={parts[1] ? Number(parts[1]) : null} prefill={params.get("ask")} />;
+  } else if (page === "tidy") {
+    content = <TidyPage />;
+    active = "topics";
+  } else if (page === "trash") {
+    content = <TrashPage />;
+  } else if (page === "mood") {
+    content = <MoodPage />;
+  } else if (page === "rollups") {
+    const id = params.get("id");
+    content = <RollupsPage selectedId={id ? Number(id) : null} />;
   } else if (page === "todos") {
     content = <TodosPage />;
   } else {

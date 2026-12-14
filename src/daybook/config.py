@@ -19,6 +19,7 @@ DATA_DIR_ENV = "DAYBOOK_DATA_DIR"
 # Claude models are configurable per task. Everything defaults to the current
 # Opus; cheaper models can be chosen in Settings.
 DEFAULT_MODEL = "claude-opus-5-5"
+LONG_ENTRY_MINUTES = 3
 
 
 def default_data_dir() -> Path:
@@ -33,6 +34,13 @@ class ModelSettings(BaseModel):
     understanding: str = DEFAULT_MODEL
     topics: str = DEFAULT_MODEL
     chat: str = DEFAULT_MODEL
+    rollups: str = DEFAULT_MODEL
+
+
+class RollupSchedule(BaseModel):
+    daily: bool = False  # written at 9 PM
+    weekly: bool = True  # Sunday at 8 PM, for Monday to Sunday
+    monthly: bool = True  # on the 1st, for the month before
 
 
 class Settings(BaseModel):
@@ -51,6 +59,10 @@ class Settings(BaseModel):
     # 0 = strongly prefer existing topics, 100 = create new ones freely.
     topic_strictness: int = Field(default=35, ge=0, le=100)
     models: ModelSettings = ModelSettings()
+    # Follow-up questions after an entry is filed: never, always, or only for
+    # entries at least LONG_ENTRY_MINUTES long.
+    followups: Literal["off", "on", "long"] = "on"
+    rollups: RollupSchedule = RollupSchedule()
     # The Claude API endpoint. Set explicitly so an inherited environment
     # variable can never silently redirect Daybook's requests elsewhere.
     anthropic_base_url: str = "https://api.anthropic.com"

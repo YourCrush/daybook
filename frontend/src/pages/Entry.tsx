@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type EntryDetail } from "../api";
+import { api, type EntryDetail, type VocabSuggestion } from "../api";
 import { useDialogs } from "../components/Confirm";
 import { ProcessingSteps } from "../components/ProcessingSteps";
 import { Button, Chip, MoodChip, Panel, Waveform } from "../components/ui";
 import { clock, duration, longDate, timestamp } from "../format";
 import { usePolled } from "../hooks";
 import { go } from "../router";
-import { EntryProblem, TodoCheck } from "./Today";
+import { TodoCheck } from "../components/Todo";
+import { EntryProblem } from "./Today";
 
 const UNFINISHED = new Set(["queued", "transcribing", "correcting", "understanding"]);
 
@@ -14,6 +15,7 @@ export default function EntryPage({ id, segment = null }: { id: string; segment?
   const [polling, setPolling] = useState(true);
   const { data: e, error, refresh, setData } = usePolled(() => api.get<EntryDetail>(`/api/entries/${id}`), 2000, polling);
   const [editing, setEditing] = useState(false);
+  const [vocabOffers, setVocabOffers] = useState<VocabSuggestion[]>([]);
   const { confirm, toast } = useDialogs();
 
   useEffect(() => {
@@ -75,10 +77,11 @@ export default function EntryPage({ id, segment = null }: { id: string; segment?
           onSaved={async (updated, transcriptChanged) => {
             setData(updated);
             setEditing(false);
+            setVocabOffers(updated.vocabulary_suggestions ?? []);
             if (transcriptChanged) {
               const ok = await confirm({
                 title: "Update the summary and topics?",
-                body: "Your transcript edits are saved. Daybook can rewrite the summary, to-dos and topics from the edited transcript. Open to-dos from this entry are replaced.",
+                body: "Your transcript edits are saved. Daybook can rewrite the summary, to-dos and topics from the edited transcript. To-dos you've edited or ticked off are kept.",
                 confirmLabel: "Update from transcript",
               });
               if (ok) {
@@ -117,6 +120,20 @@ export default function EntryPage({ id, segment = null }: { id: string; segment?
             </div>
           </header>
 
+          {vocabOffers.length > 0 && <VocabOffers offers={vocabOffers} onDone={(o) => setVocabOffers((all) => all.filter((x) => x !== o))} />}
+
+          {e.status === "done" && e.followups.some((f) => f.status === "open") && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-accent-soft px-5 py-3.5 text-[15px] text-accent-dark">
+              <span>
+                Daybook has {e.followups.filter((f) => f.status === "open").length === 1 ? "a question" : `${e.followups.filter((f) => f.status === "open").length} questions`} about
+                this entry.
+              </span>
+              <Button variant="primary" onClick={() => go(`followup/${e.id}`)}>
+                Answer {e.followups.filter((f) => f.status === "open").length === 1 ? "it" : "them"}
+              </Button>
+            </div>
+          )}
+
           {e.status !== "done" && (
             <Panel className="flex flex-col gap-3 px-[30px] py-[22px]">
               <ProcessingSteps status={e.status} failedStage={e.failed_stage} />
@@ -137,6 +154,21 @@ export default function EntryPage({ id, segment = null }: { id: string; segment?
                       ))}
                     </ul>
                   )}
+                </Panel>
+              )}
+              {e.followups.some((f) => f.status === "answered") && (
+                <Panel className="px-[30px] py-[22px]">
+                  <h2 className="mt-0 mb-3 text-[15px] font-semibold text-muted">Follow-up questions</h2>
+                  <dl className="m-0 flex flex-col gap-3.5">
+                    {e.followups
+                      .filter((f) => f.status === "answered")
+                      .map((f) => (
+                        <div key={f.id}>
+                          <dt className="text-[15px] font-semibold">{f.question}</dt>
+                          <dd className="m-0 mt-1 font-serif text-base leading-relaxed">{f.answer}</dd>
+                        </div>
+                      ))}
+                  </dl>
                 </Panel>
               )}
               {(e.segments.length > 0 || e.transcript) && <Transcript e={e} target={segment} />}
@@ -414,5 +446,40 @@ function EditEntry({ e, onCancel, onSaved }: { e: EntryDetail; onCancel: () => v
         ))}
       </Panel>
     </div>
+  );
+}
+
+function VocabOffers({ offers, onDone }: { offers: VocabSuggestion[]; onDone: (o: VocabSuggestion) => void }) {
+  const { toast } = useDialogs();
+  return (
+    <Panel className="flex flex-col gap-3 px-6 py-5" label="Vocabulary suggestions">
+      <div>
+        <h2 className="m-0 text-[15px] font-semibold">Teach Daybook these words?</h2>
+        <p className="mt-1 mb-0 text-sm text-muted">
+          You corrected what the transcriber heard. Adding a word to your vocabulary helps Daybook get it right next time.
+        </p>
+      </div>
+      {offers.map((o) => (
+        <div key={`${o.heard}>${o.corrected}`} className="flex flex-wrap items-center justify-between gap-3 border-t border-line-soft pt-3 text-[15px]">
+          <span>
+            “{o.heard}” should be <strong>{o.corrected}</strong>
+            {o.known_term && <span className="text-muted"> (already in your vocabulary; this adds how it sounds)</span>}
+          </span>
+          <span className="flex gap-2">
+            <Button
+              variant="primary"
+              onClick={async () => {
+                await api.post("/api/vocabulary/learn", { heard: o.heard, corrected: o.corrected });
+                toast(`Added “${o.corrected}” to your vocabulary.`);
+                onDone(o);
+              }}
+            >
+              Add to vocabulary
+            </Button>
+            <Button onClick={() => onDone(o)}>No thanks</Button>
+          </span>
+        </div>
+      ))}
+    </Panel>
   );
 }

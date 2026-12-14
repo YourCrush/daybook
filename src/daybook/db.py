@@ -220,11 +220,67 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX chat_messages_chat ON chat_messages(chat_id, id);
     """,
+    # 3: follow-up questions, richer to-dos, rollups, tidy-up merges, saved UI state
+    """
+    -- To-dos can carry your own notes, be added by hand (no entry), and record
+    -- how they were finished. A later entry that sounds like one is done only
+    -- suggests it, and you confirm.
+    ALTER TABLE todos ADD COLUMN notes TEXT;
+    -- 1 once you've changed it, so re-filing the entry leaves it alone.
+    ALTER TABLE todos ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+    -- 'you' when you deleted it (it shows in Trash), 'refile' when re-filing replaced it.
+    ALTER TABLE todos ADD COLUMN deleted_by TEXT;
+    -- done_source is "ticked" or "entry".
+    ALTER TABLE todos ADD COLUMN done_source TEXT;
+    ALTER TABLE todos ADD COLUMN suggested_done_entry TEXT;
+    ALTER TABLE todos ADD COLUMN suggested_done_quote TEXT;
+
+    -- Up to three questions per entry, asked once, after it's filed.
+    CREATE TABLE followups (
+        id           INTEGER PRIMARY KEY,
+        entry_id     TEXT NOT NULL REFERENCES entries(id),
+        idx          INTEGER NOT NULL,
+        question     TEXT NOT NULL,
+        about        TEXT,                 -- the words it's asking about
+        start_s      REAL,
+        answer       TEXT,
+        status       TEXT NOT NULL DEFAULT 'open',   -- open | answered | skipped
+        answered_at  TEXT,
+        created_at   TEXT NOT NULL
+    );
+    CREATE INDEX followups_entry ON followups(entry_id, idx);
+
+    CREATE TABLE rollups (
+        id          INTEGER PRIMARY KEY,
+        kind        TEXT NOT NULL,         -- daily | weekly | monthly | custom
+        start_date  TEXT NOT NULL,
+        end_date    TEXT NOT NULL,
+        title       TEXT NOT NULL,
+        content     TEXT NOT NULL,         -- JSON: short, by_topic, going_forward, mood
+        entry_ids   TEXT NOT NULL,         -- JSON list
+        model       TEXT,
+        created_at  TEXT NOT NULL,
+        deleted_at  TEXT
+    );
+    CREATE INDEX rollups_period ON rollups(kind, start_date);
+
+    -- Set when an entry should be understood again (after edits or answers).
+    -- Its current summary stays until the new one is ready.
+    ALTER TABLE entries ADD COLUMN refile_requested_at TEXT;
+
+    -- A merged topic is kept (hidden) so the merge can be undone.
+    ALTER TABLE topics ADD COLUMN merged_into INTEGER REFERENCES topics(id);
+
+    CREATE TABLE app_state (
+        key    TEXT PRIMARY KEY,
+        value  TEXT NOT NULL
+    );
+    """,
 ]
 
 JSON_COLUMNS = {
     "waveform", "words", "corrections", "key_points", "people", "sounds_like", "payload",
-    "content", "display",
+    "content", "display", "entry_ids",
 }
 
 

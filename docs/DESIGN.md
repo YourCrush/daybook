@@ -247,7 +247,19 @@ GUI mockups: https://claude.ai/artifact/CqZmX1sxQjYjxsEjLj8ywi. Every screen in 
 - **Topic summaries are written on demand.** Opening a topic whose mentions changed since its last summary asks Claude for a new one (low effort, about half a cent). Topics with a single mention don't get one.
 - **Chat uses Claude's search-result citations.** Each passage Claude reads is a `search_result` block whose source names the entry and line, so every citation points to an exact transcript line. Chat is a manual tool loop: search_notes, get_entry, get_topic, list_topics, list_todos and get_mood_series, at most 10 rounds. Turns are stored exactly as returned and replayed unchanged.
 
+### Decisions made while building phase 3
+- **To-dos: the checkbox ticks, the text opens an editor.** You can add notes, a due date and a topic, or add a to-do by hand. A to-do you've edited, noted or ticked off survives re-filing the entry. Untouched ones are replaced by the new list.
+- **"Sounds done?" never ticks anything.** When a later entry sounds like it finished an open to-do, the understanding step returns the to-do's id and a quote. The UI asks; you decide.
+- **Follow-ups are one round per entry, up to three questions,** asked in the same Claude call as understanding (no extra cost). Answers, typed or spoken, are added to the entry, and it's understood again with them. A setting turns them off or limits them to entries of three minutes or more. Spoken answers are transcribed locally and the clip is deleted right away.
+- **Re-filing keeps the old summary until the new one succeeds.** A failed Claude call no longer leaves an entry without a title.
+- **Learning from edits is an offer, not a rule.** After a transcript edit, word-level substitutions of up to four words are offered as vocabulary. Nothing is added until you accept.
+- **Rollups are written by a background thread** (checked every 15 minutes). They skip periods with no entries and wait 6 hours after a failure. Weekly runs Monday to Sunday, written Sunday 8 PM; monthly covers the previous month. Rewriting keeps the old version in Trash.
+- **Tidy-up undo is exact, not a snapshot.** Each applied change records precisely what it moved (entry links, to-dos, child topics, alternate names, link weights), and undo reverses only that. A merged topic is kept with `merged_into` set, and filing follows that pointer, so the old name keeps landing in the right place. Archived topics come back when mentioned again.
+- **Permanent deletion happens only in Trash, only on confirmation**, and the API refuses it without an explicit `confirm`. To-dos hidden by re-filing aren't shown in Trash, since you didn't delete them.
+- **The topic graph can be arranged by hand.** Dragged positions are pinned and saved as your layout (in the database, not the browser). New topics settle around the pinned ones. The collision radius allows for each topic's label so names don't overlap.
+- **The README's screenshots come from a scripted demo journal** (`scripts/demo_data.py`, `scripts/screenshots.mjs`). They never use real entries or show the real API key.
+
 ## Open questions
-- **Spoken follow-up questions:** text-only for now; is voice worth adding later?
+- **Reading follow-up questions aloud:** answers can be spoken now, but questions are text only. Is text-to-speech worth adding later?
 - **Name:** "Daybook" is a placeholder.
 - **Claude model per task, and cost:** to estimate once the prompts exist.

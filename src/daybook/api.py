@@ -7,6 +7,7 @@ so web pages open in a browser can't reach it.
 
 from __future__ import annotations
 
+import json
 import logging
 import secrets as pysecrets
 import shutil
@@ -15,7 +16,7 @@ import threading
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -23,7 +24,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, credentials
+from . import followups as followups_mod
+from . import learn as learn_mod
+from . import mood as mood_mod
+from . import tidy as tidy_mod
+from . import todos as todos_mod
 from . import topics as topics_mod
+from . import trash as trash_mod
 from .chat import ChatBusy, ChatService
 from .config import Paths, SettingsStore
 from .db import Database, now_iso, to_json
@@ -32,6 +39,7 @@ from .llm import LLMError, NoApiKey
 from .mirror import Mirror
 from .pipeline import ACTIVE, Pipeline
 from .recorder import Recorder, list_input_devices
+from .rollups import RollupError, RollupService
 from .search import Filters, search
 
 log = logging.getLogger(__name__)
@@ -50,6 +58,7 @@ class AppState:
     chat: ChatService
     token: str
     port: int = 0
+    rollups: RollupService | None = None
 
 
 # ---- request bodies -------------------------------------------------------
@@ -73,6 +82,49 @@ class EntryPatch(BaseModel):
 class TodoPatch(BaseModel):
     done: bool | None = None
     text: str | None = None
+    notes: str | None = None
+    due_date: str | None = None
+    topic_id: int | None = None
+
+
+class TodoIn(BaseModel):
+    text: str
+    notes: str | None = None
+    due_date: str | None = None
+    topic_id: int | None = None
+
+
+class SuggestionAnswer(BaseModel):
+    accept: bool
+
+
+class RollupIn(BaseModel):
+    start: date
+    end: date
+
+
+class TidyApply(BaseModel):
+    indexes: list[int]
+
+
+class TrashItem(BaseModel):
+    kind: Literal["entry", "chat", "todo", "rollup"]
+    id: str | int
+
+
+class TrashDelete(BaseModel):
+    items: list[TrashItem] = []
+    confirm: bool = False
+
+
+class LearnIn(BaseModel):
+    heard: str
+    corrected: str
+
+
+class FollowupAnswer(BaseModel):
+    answer: str | None = None
+    skip: bool = False
 
 
 class TopicPatch(BaseModel):
@@ -298,11 +350,9 @@ def create_app(state: AppState) -> FastAPI:
             "date": d.isoformat(),
             "entries": [_entry_summary(db, e) for e in entries],
             "topics": topics,
-            "open_todos": _open_todos(limit=6),
-            "open_todo_count": db.one(
-                "SELECT count(*) AS n FROM todos t JOIN entries e ON e.id = t.entry_id"
-                " WHERE t.done_at IS NULL AND t.deleted_at IS NULL AND e.deleted_at IS NULL"
-            )["n"],
+            "followups": followups_mod.pending(db),
+            "open_todos": todos_mod.open_todos(db, limit=6),
+            "open_todo_count": len(todos_mod.open_todos(db)),
         }
 
     @app.get("/api/entries")
@@ -353,9 +403,11 @@ def create_app(state: AppState) -> FastAPI:
             ),
             "topics": topics,
             "todos": db.all(
-                "SELECT id, text, due_date, done_at FROM todos WHERE entry_id = ? AND deleted_at IS NULL ORDER BY id",
+                f"SELECT {todos_mod.FIELDS} {todos_mod.JOINS} WHERE t.entry_id = ? AND t.deleted_at IS NULL"
+                " ORDER BY t.id",
                 (entry_id,),
             ),
+            "followups": followups_mod.for_entry(db, entry_id),
             "related": related,
         }
         return out
@@ -370,7 +422,15 @@ def create_app(state: AppState) -> FastAPI:
             fields["title"] = body.title.strip()
         if body.summary is not None:
             fields["summary"] = body.summary.strip()
+        suggestions: list[dict] = []
         if body.segments is not None:
+            before = {
+                r["idx"]: r["text"]
+                for r in db.all("SELECT idx, text FROM entry_segments WHERE entry_id = ?", (entry_id,))
+            }
+            suggestions = learn_mod.vocabulary_suggestions(
+                db, [(before[s.idx], s.text) for s in body.segments if s.idx in before]
+            )
             with db.write() as conn:
                 for seg in body.segments:
                     conn.execute(
@@ -383,7 +443,7 @@ def create_app(state: AppState) -> FastAPI:
         db.update_entry(entry_id, **fields)
         state.mirror.write_entry(entry_id)
         pipeline.reindex(entry_id)
-        return get_entry(entry_id)
+        return get_entry(entry_id) | {"vocabulary_suggestions": suggestions}
 
     @app.post("/api/entries/{entry_id}/retry")
     def retry(entry_id: str) -> dict:
@@ -393,7 +453,7 @@ def create_app(state: AppState) -> FastAPI:
     @app.post("/api/entries/{entry_id}/refile")
     def refile(entry_id: str) -> dict:
         """Re-run summary and topic filing (e.g. after editing the transcript)."""
-        db.update_entry(entry_id, title=None)
+        db.update_entry(entry_id, refile_requested_at=now_iso())
         pipeline.enqueue(entry_id)
         return {"ok": True}
 
@@ -425,34 +485,230 @@ def create_app(state: AppState) -> FastAPI:
 
     # ---- to-dos -----------------------------------------------------------
 
-    def _open_todos(limit: int | None = None) -> list[dict]:
-        sql = (
-            "SELECT t.id, t.text, t.due_date, t.entry_id, e.recorded_at, tp.name AS topic"
-            " FROM todos t JOIN entries e ON e.id = t.entry_id LEFT JOIN topics tp ON tp.id = t.topic_id"
-            " WHERE t.done_at IS NULL AND t.deleted_at IS NULL AND e.deleted_at IS NULL"
-            " ORDER BY t.due_date IS NULL, t.due_date, e.recorded_at DESC"
-        )
-        if limit:
-            sql += f" LIMIT {int(limit)}"
-        return db.all(sql)
+    def _todo_call(fn, *args, **kwargs) -> dict:
+        try:
+            result = fn(*args, **kwargs)
+        except todos_mod.TodoError as e:
+            raise HTTPException(422, str(e)) from e
+        if result is None:
+            raise HTTPException(404, "No such to-do.")
+        if result.get("entry_id"):
+            state.mirror.write_entry(result["entry_id"])
+        return result
 
     @app.get("/api/todos")
-    def todos() -> list[dict]:
-        return _open_todos()
+    def todos() -> dict:
+        return todos_mod.overview(db)
+
+    @app.post("/api/todos")
+    def add_todo(body: TodoIn) -> dict:
+        return _todo_call(todos_mod.create, db, **body.model_dump())
 
     @app.patch("/api/todos/{todo_id}")
     def patch_todo(todo_id: int, body: TodoPatch) -> dict:
-        row = db.one("SELECT * FROM todos WHERE id = ?", (todo_id,))
-        if row is None:
-            raise HTTPException(404, "No such to-do.")
+        return _todo_call(todos_mod.update, db, todo_id, body.model_dump(include=body.model_fields_set))
+
+    @app.post("/api/todos/{todo_id}/suggestion")
+    def answer_suggestion(todo_id: int, body: SuggestionAnswer) -> dict:
+        return _todo_call(todos_mod.resolve_suggestion, db, todo_id, body.accept)
+
+    @app.delete("/api/todos/{todo_id}")
+    def delete_todo(todo_id: int) -> dict:
+        todos_mod.delete(db, todo_id)
+        return _todo_call(todos_mod.get, db, todo_id)
+
+    @app.post("/api/todos/{todo_id}/restore")
+    def restore_todo(todo_id: int) -> dict:
+        return _todo_call(todos_mod.restore, db, todo_id)
+
+    # ---- follow-up questions -------------------------------------------------
+
+    @app.post("/api/followups/{followup_id}")
+    def answer_followup(followup_id: int, body: FollowupAnswer) -> dict:
+        try:
+            if body.skip:
+                return followups_mod.skip(db, followup_id)
+            return followups_mod.answer(db, followup_id, body.answer or "")
+        except followups_mod.FollowupError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @app.post("/api/entries/{entry_id}/followups/finish")
+    def finish_followups(entry_id: str) -> dict:
+        if db.one("SELECT id FROM entries WHERE id = ?", (entry_id,)) is None:
+            raise HTTPException(404, "No such entry.")
+        refiling = followups_mod.finish(db, entry_id)
+        if refiling:
+            # Understand the entry again with the answers included.
+            db.update_entry(entry_id, refile_requested_at=now_iso())
+            pipeline.enqueue(entry_id)
+        state.mirror.write_entry(entry_id)
+        return {"refiling": refiling}
+
+    @app.post("/api/followups/voice/start")
+    def start_voice_answer() -> dict:
+        if recorder.is_recording:
+            raise HTTPException(409, "Something is already being recorded.")
+        try:
+            recorder.start(state.settings.get().microphone)
+        except Exception as e:
+            raise HTTPException(409, f"Couldn't open the microphone: {e}") from e
+        return recorder.status()
+
+    @app.post("/api/followups/voice/stop")
+    def stop_voice_answer() -> dict:
+        """Transcribe a spoken answer. Only the text is kept; the clip is removed."""
+        rec = recorder.stop()
+        if rec is None:
+            raise HTTPException(409, "Nothing is being recorded.")
+        try:
+            if rec.duration_s < 0.5:
+                return {"text": ""}
+            return {"text": pipeline.transcribe_clip(rec.wav_path)}
+        except Exception as e:
+            log.exception("Couldn't transcribe a spoken answer")
+            raise HTTPException(500, f"Couldn't transcribe your answer: {e}") from e
+        finally:
+            rec.wav_path.unlink(missing_ok=True)
+
+    # ---- mood -------------------------------------------------------------------
+
+    @app.get("/api/mood")
+    def mood(days: int = 28) -> dict:
+        return mood_mod.overview(db, max(7, min(days, 366)))
+
+    # ---- rollups ----------------------------------------------------------------
+
+    def _rollup_call(fn, *args):
+        try:
+            result = fn(*args)
+        except RollupError as e:
+            raise HTTPException(422, str(e)) from e
+        except NoApiKey as e:
+            raise HTTPException(409, str(e)) from e
+        except LLMError as e:
+            raise HTTPException(502, str(e)) from e
+        if result is None:
+            raise HTTPException(404, "No such rollup.")
+        return result
+
+    @app.get("/api/rollups")
+    def rollups() -> list[dict]:
+        return state.rollups.list()
+
+    @app.get("/api/rollups/{rollup_id}")
+    def rollup(rollup_id: int) -> dict:
+        return _rollup_call(state.rollups.get, rollup_id)
+
+    @app.post("/api/rollups")
+    def write_rollup(body: RollupIn) -> dict:
+        return _rollup_call(state.rollups.write, "custom", body.start, body.end)
+
+    @app.post("/api/rollups/{rollup_id}/rewrite")
+    def rewrite_rollup(rollup_id: int) -> dict:
+        return _rollup_call(state.rollups.rewrite, rollup_id)
+
+    # ---- tidy up ----------------------------------------------------------------
+
+    def _refresh_topic_notes(payload: dict) -> None:
+        ids = {payload.get("target"), payload.get("topic"), payload.get("parent")}
+        ids |= {m["id"] for m in payload.get("members", [])}
+        for topic_id in ids - {None}:
+            try:
+                state.mirror.write_topic(topic_id)
+            except Exception:
+                log.exception("Couldn't update the note for topic %s", topic_id)
+
+    @app.get("/api/tidy")
+    def tidy_state() -> dict:
+        return tidy_mod.current(db) | {"history": tidy_mod.history(db)}
+
+    @app.post("/api/tidy/review")
+    def tidy_review() -> dict:
+        try:
+            saved = tidy_mod.review(db, pipeline.llm, state.settings.get().models.rollups)
+        except NoApiKey as e:
+            raise HTTPException(409, str(e)) from e
+        except LLMError as e:
+            raise HTTPException(502, str(e)) from e
+        return saved | {"history": tidy_mod.history(db)}
+
+    @app.post("/api/tidy/apply")
+    def tidy_apply(body: TidyApply) -> dict:
+        results = tidy_mod.apply(db, body.indexes)
+        for r in results:
+            if "id" in r:
+                _refresh_topic_notes(db.one("SELECT payload FROM operations WHERE id = ?", (r["id"],))["payload"])
+        return {"results": results} | tidy_mod.current(db) | {"history": tidy_mod.history(db)}
+
+    @app.post("/api/operations/{operation_id}/undo")
+    def undo_operation(operation_id: int) -> dict:
+        try:
+            result = tidy_mod.undo(db, operation_id)
+        except tidy_mod.TidyError as e:
+            raise HTTPException(409, str(e)) from e
+        _refresh_topic_notes(db.one("SELECT payload FROM operations WHERE id = ?", (operation_id,))["payload"])
+        return result | {"history": tidy_mod.history(db)}
+
+    # ---- trash ------------------------------------------------------------------
+
+    @app.get("/api/trash")
+    def trash() -> dict:
+        return trash_mod.contents(db)
+
+    @app.post("/api/trash/restore")
+    def trash_restore(body: TrashItem) -> dict:
+        trash_mod.restore(db, body.kind, body.id)
+        if body.kind == "entry":
+            state.mirror.write_entry(str(body.id))
+            pipeline.vectors.invalidate()
+        return trash_mod.contents(db)
+
+    @app.post("/api/trash/delete")
+    def trash_delete(body: TrashDelete) -> dict:
+        """Delete items in Trash for good. The UI asks you first; this insists on it too."""
+        if not body.confirm:
+            raise HTTPException(400, "Deleting for good needs confirmation.")
+        n = trash_mod.delete_forever(db, paths, [(i.kind, i.id) for i in body.items])
+        pipeline.vectors.invalidate()
+        return {"deleted": n} | trash_mod.contents(db)
+
+    @app.post("/api/trash/empty")
+    def trash_empty(body: TrashDelete) -> dict:
+        if not body.confirm:
+            raise HTTPException(400, "Emptying Trash needs confirmation.")
+        n = trash_mod.delete_forever(db, paths, trash_mod.everything(db))
+        pipeline.vectors.invalidate()
+        return {"deleted": n} | trash_mod.contents(db)
+
+    # ---- saved UI state (e.g. your graph layout) -----------------------------
+
+    UI_STATE_KEYS = {"graph_layout"}
+
+    def _ui_key(key: str) -> str:
+        if key not in UI_STATE_KEYS:
+            raise HTTPException(404, "Unknown setting.")
+        return key
+
+    @app.get("/api/ui-state/{key}")
+    def get_ui_state(key: str) -> dict:
+        row = db.one("SELECT value FROM app_state WHERE key = ?", (_ui_key(key),))
+        return {"value": json.loads(row["value"]) if row else None}
+
+    @app.put("/api/ui-state/{key}")
+    def put_ui_state(key: str, body: dict[str, Any]) -> dict:
+        value = json.dumps(body.get("value"))
         with db.write() as conn:
-            if body.done is not None:
-                conn.execute("UPDATE todos SET done_at = ? WHERE id = ?", (now_iso() if body.done else None, todo_id))
-            if body.text is not None and body.text.strip():
-                conn.execute("UPDATE todos SET text = ? WHERE id = ?", (body.text.strip(), todo_id))
-        if row["entry_id"]:
-            state.mirror.write_entry(row["entry_id"])
-        return db.one("SELECT id, text, due_date, done_at FROM todos WHERE id = ?", (todo_id,))
+            conn.execute(
+                "INSERT INTO app_state(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (_ui_key(key), value),
+            )
+        return {"value": body.get("value")}
+
+    @app.delete("/api/ui-state/{key}")
+    def delete_ui_state(key: str) -> dict:
+        with db.write() as conn:
+            conn.execute("DELETE FROM app_state WHERE key = ?", (_ui_key(key),))
+        return {"value": None}
 
     # ---- search -------------------------------------------------------------
 
@@ -591,6 +847,12 @@ def create_app(state: AppState) -> FastAPI:
                 (term, to_json(sounds), (body.note or "").strip() or None, now_iso()),
             )
         return db.one("SELECT * FROM vocabulary WHERE term = ? COLLATE NOCASE", (term,))
+
+    @app.post("/api/vocabulary/learn")
+    def learn_vocabulary(body: LearnIn) -> dict:
+        if not body.heard.strip() or not body.corrected.strip():
+            raise HTTPException(422, "Both the heard and corrected words are needed.")
+        return learn_mod.learn(db, body.heard, body.corrected)
 
     @app.delete("/api/vocabulary/{vocab_id}")
     def remove_vocabulary(vocab_id: int) -> dict:

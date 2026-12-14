@@ -98,11 +98,25 @@ export interface Segment {
 export interface Todo {
   id: number;
   text: string;
+  notes: string | null;
   due_date: string | null;
   done_at: string | null;
-  entry_id?: string;
-  recorded_at?: string;
-  topic?: string | null;
+  done_source: "ticked" | "entry" | null;
+  created_at: string;
+  entry_id: string | null;
+  entry_title: string | null;
+  recorded_at: string | null;
+  topic_id: number | null;
+  topic: string | null;
+  suggested_done_entry: string | null;
+  suggested_done_quote: string | null;
+  suggested_done_at: string | null;
+}
+
+export interface TodoOverview {
+  open: Todo[];
+  done: Todo[];
+  today: string;
 }
 
 export interface EntryDetail extends EntrySummary {
@@ -119,12 +133,40 @@ export interface EntryDetail extends EntrySummary {
   topics: (TopicRef & { parent: string | null; excerpt: string | null; start_s: number | null; entry_count: number })[];
   todos: Todo[];
   related: { id: string; title: string; recorded_at: string; shared: number }[];
+  followups: Followup[];
+  vocabulary_suggestions?: VocabSuggestion[];
+}
+
+export interface Followup {
+  id: number;
+  idx: number;
+  question: string;
+  about: string | null;
+  start_s: number | null;
+  answer: string | null;
+  status: "open" | "answered" | "skipped";
+  answered_at: string | null;
+}
+
+export interface PendingFollowups {
+  entry_id: string;
+  title: string | null;
+  recorded_at: string;
+  open_questions: number;
+  first_question: string;
+}
+
+export interface VocabSuggestion {
+  heard: string;
+  corrected: string;
+  known_term: boolean;
 }
 
 export interface TodayData {
   date: string;
   entries: EntrySummary[];
   topics: (TopicRef & { mentions: number; is_new: number })[];
+  followups: PendingFollowups[];
   open_todos: Todo[];
   open_todo_count: number;
 }
@@ -154,9 +196,11 @@ export interface Settings {
   unload_after_minutes: number;
   audio_retention_days: number;
   topic_strictness: number;
-  models: { correction: string; understanding: string; topics: string; chat: string };
+  models: { correction: string; understanding: string; topics: string; chat: string; rollups: string };
   embedder: string;
   anthropic_base_url: string;
+  followups: "off" | "on" | "long";
+  rollups: { daily: boolean; weekly: boolean; monthly: boolean };
 }
 
 export interface Microphone {

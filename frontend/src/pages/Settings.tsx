@@ -128,6 +128,48 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
         </Row>
       </Section>
 
+      <Section
+        title="Follow-up questions"
+        description="After an entry is filed, Daybook can ask up to three short questions, once, when an answer would make the note more useful."
+      >
+        <Row label="Ask questions">
+          <select
+            className={select}
+            value={settings.followups}
+            onChange={(e) => update({ followups: e.target.value as Settings["followups"] })}
+          >
+            <option value="on">After any entry, when something's worth asking</option>
+            <option value="long">Only after entries of 3 minutes or more</option>
+            <option value="off">Never</option>
+          </select>
+        </Row>
+      </Section>
+
+      <Section
+        title="Rollups"
+        description="Write-ups of a day, week or month, made from your entries. Each one is a single Claude request, and only for periods that have entries."
+      >
+        {(
+          [
+            ["weekly", "Weekly", "Sunday at 8 PM, for Monday to Sunday"],
+            ["monthly", "Monthly", "On the 1st, for the month before"],
+            ["daily", "Daily", "Every evening at 9 PM"],
+          ] as const
+        ).map(([key, label, hint]) => (
+          <Row key={key} label={label}>
+            <label className="flex items-center gap-2.5 text-[15px]">
+              <input
+                type="checkbox"
+                checked={settings.rollups[key]}
+                onChange={(e) => update({ rollups: { [key]: e.target.checked } })}
+                className="h-[18px] w-[18px] accent-accent"
+              />
+              {hint}
+            </label>
+          </Row>
+        ))}
+      </Section>
+
       <VocabularySection />
 
       <Section
@@ -140,6 +182,7 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
             ["understanding", "Summaries, to-dos and topics"],
             ["topics", "Topic summaries"],
             ["chat", "Chat answers"],
+            ["rollups", "Rollups and tidy-up"],
           ] as const
         ).map(([task, label]) => (
           <Row key={task} label={label}>
@@ -161,6 +204,14 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
             <code className="rounded-lg bg-ground px-2.5 py-1.5 text-sm">{status?.data_dir}</code>
             <Button onClick={() => api.post("/api/open-data-folder")}>Open folder</Button>
           </div>
+        </Row>
+        <Row label="Trash" hint="Deleted entries, chats and to-dos wait in Trash until you empty it.">
+          <a
+            href="#/trash"
+            className="flex h-10 items-center rounded-full border border-line bg-panel px-4 text-sm font-semibold text-ink no-underline hover:bg-hover hover:text-ink"
+          >
+            Open Trash
+          </a>
         </Row>
         <Row label="Keep audio for" hint="Transcripts and notes are kept until you delete them.">
           <select
@@ -450,4 +501,6 @@ const TASK_LABELS: Record<string, string> = {
   understanding: "Summaries and topics",
   topic_summary: "Topic summaries",
   chat: "Chat",
+  rollup: "Rollups",
+  tidy_up: "Tidying topics",
 };

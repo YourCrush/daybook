@@ -109,6 +109,14 @@ class Mirror:
                 due = f" (due {t['due_date']})" if t["due_date"] else ""
                 lines.append(f"- [{box}] {t['text']}{due}")
             lines.append("")
+        answers = self.db.all(
+            "SELECT question, answer FROM followups WHERE entry_id = ? AND status = 'answered' ORDER BY idx",
+            (entry_id,),
+        )
+        if answers:
+            lines += ["## Follow-up questions", ""]
+            for a in answers:
+                lines += [f"**{a['question']}**", "", a["answer"], ""]
         lines += ["## Transcript", ""]
         if segments:
             for s in segments:

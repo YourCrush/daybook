@@ -6,6 +6,8 @@ const NAV = [
   { key: "chat", label: "Chat", href: "#/chat" },
   { key: "topics", label: "Topics", href: "#/topics" },
   { key: "todos", label: "To-dos", href: "#/todos" },
+  { key: "mood", label: "Mood", href: "#/mood" },
+  { key: "rollups", label: "Rollups", href: "#/rollups" },
 ];
 
 export function Sidebar({ active, status, todoCount }: { active: string; status: Status | null; todoCount?: number }) {
@@ -58,7 +60,6 @@ export function Sidebar({ active, status, todoCount }: { active: string; status:
           );
         })}
       </div>
-      <p className="m-0 px-3 text-[13px] leading-snug text-muted">Mood and rollups arrive in the next build phase.</p>
       <div className="mt-auto flex flex-col gap-2.5 border-t border-[#CDD5D4] px-3 pt-4 text-[13px] leading-[1.45] text-[#46535A]">
         <div className="flex items-baseline gap-2">
           <span className="h-2 w-2 flex-none rounded-full" style={{ background: dot }} aria-hidden="true" />
@@ -73,6 +74,15 @@ export function Sidebar({ active, status, todoCount }: { active: string; status:
           }`}
         >
           Settings
+        </a>
+        <a
+          href="#/trash"
+          aria-current={active === "trash" ? "page" : undefined}
+          className={`-mt-2 -ml-2 self-start rounded-md px-2 py-1.5 text-ink no-underline hover:bg-sidebar-hover hover:text-ink ${
+            active === "trash" ? "bg-panel font-bold" : "font-semibold"
+          }`}
+        >
+          Trash
         </a>
       </div>
     </nav>

@@ -40,6 +40,18 @@ recording date). Set topic to the name of the most relevant topic from your topi
 list, or null. Don't list things that are already done.
 - topics: the subjects this entry is about, for filing. See the filing rules below.
 - people: names of people mentioned, as the speaker refers to them.
+- followups: questions to ask the speaker right after they record, so the note is \
+more useful later. Ask only when an answer would clearly help: a decision they left \
+open, an unclear who or when, a plan that trailed off. At most 3, short and \
+specific, in a friendly voice ("You said the cutover might slip. Did you decide \
+whether to tell the client?"). Never ask what the entry already answers, and never \
+ask about feelings for their own sake. An empty list is often right. about: a \
+short phrase copied word for word from the transcript. If the user message says \
+not to ask, return an empty list.
+- finished_todos: open to-dos from earlier entries (listed in the user message, \
+with ids) that this entry clearly says are now done. Give the todo_id and quote, \
+the words from the transcript that say so. Only when it's clearly finished, not \
+planned, scheduled, or partly done. Usually an empty list.
 
 Filing rules (topics):
 - A topic is a lasting subject the speaker might want to browse later: a project, \
@@ -85,6 +97,51 @@ when something changed ("moved from Tuesday to Wednesday"). Use their own terms.
 Use dates only when they help ("since October"). Never invent facts or advice. \
 Write about the topic, not about the journal ("Northwind's cutover is Tuesday", \
 not "The entries say...").
+"""
+
+ROLLUP_SYSTEM = """\
+You write a short rollup of one period of someone's voice journal: a day, a \
+week, a month, or dates they picked. You get each entry's date, title, mood, \
+topics, summary and key points, plus to-do counts.
+
+Write for the person who recorded it, in second person, plainly, using their own \
+terms. Never invent facts, feelings or advice. Prefer specifics (names, dates, \
+decisions, numbers) over generalities.
+
+- short: 2 to 4 sentences on the period as a whole: what mattered, how it went.
+- by_topic: one entry per topic that mattered this period, most important first, \
+at most 6. Use the topic name exactly as given. 1 to 3 sentences on what happened \
+with it. Mention it when something usual didn't happen ("No gym mentions this \
+week") only if the entries make that clear.
+- mood_note: one sentence on how they felt across the period, naming the low or \
+high point if there was one and what was going on then.
+- going_forward: 0 to 5 short items still open going into the next period: \
+upcoming dates, unfinished to-dos, unresolved decisions.
+"""
+
+TIDY_SYSTEM = """\
+You review the topic index of someone's personal voice journal and suggest a few \
+changes that make it easier to browse. Topics were created automatically as \
+entries came in, so there may be duplicates, awkward names, loose topics that \
+belong under a parent, and one-off topics that are no longer useful.
+
+Suggest only changes that clearly help. Usually a handful, at most 12. Returning \
+no changes is fine when the index is already tidy. The kinds of change:
+- merge: topic_ids are near-duplicates of target_id (same subject, different \
+words or spellings). The merged names become alternate names of the target. \
+Never merge distinct people, or a part into its whole (put it under it instead).
+- rename: one topic gets a clearer new_name, matching how they usually say it.
+- move: one topic goes under target_id as its parent, or to the top level when \
+target_id is null.
+- group: several topics go under one parent: target_id if it exists, otherwise \
+a new parent topic called new_name. Only when the group is obvious and lasting.
+- archive: a topic mentioned once or twice long ago that's unlikely to come up \
+again. It's only hidden; the entries keep it.
+
+For each change, give a short reason addressed to them ("All three are about \
+going to the gym."). Set sure to false when it's a judgment call (for example \
+merging topics that each have many entries of their own), so it starts unticked. \
+Use only ids from the index. Don't touch the same topic in two changes.
 """
 
 CHAT_SYSTEM = """\

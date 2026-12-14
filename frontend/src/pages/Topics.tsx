@@ -42,6 +42,12 @@ export default function TopicsPage({ selectedId, view }: { selectedId: number | 
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <a
+            href="#/tidy"
+            className="flex h-[38px] items-center rounded-full border border-line bg-panel px-3.5 text-sm font-semibold text-ink no-underline hover:bg-hover hover:text-ink"
+          >
+            Tidy up
+          </a>
           <Toggle
             label="View"
             value={view}
@@ -97,12 +103,67 @@ export default function TopicsPage({ selectedId, view }: { selectedId: number | 
 
 // ---- graph ----------------------------------------------------------------------
 
+type Pos = Record<number, { x: number; y: number }>;
+type Saved = Record<string, [number, number]>;
+
 interface SimNode extends SimulationNodeDatum {
+  id: number;
+}
+
+interface GraphNode {
   id: number;
   item: TopicListItem;
   r: number;
   hub: boolean;
 }
+
+/** Lay out the graph. Topics with a saved spot stay there; the rest settle around them. */
+function runLayout(graph: TopicGraph, saved: Saved | null): Pos {
+  const nodes: SimNode[] = graph.nodes.map((n) => {
+    const s = saved?.[n.id];
+    return s ? { id: n.id, x: s[0], y: s[1], fx: s[0], fy: s[1] } : { id: n.id };
+  });
+  const ids = new Set(nodes.map((n) => n.id));
+  const links = graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target)).map((e) => ({ ...e }));
+  const radius = (id: number) => {
+    const t = graph.nodes.find((n) => n.id === id)!;
+    return nodeRadius(t);
+  };
+  const labelHalfWidth = (id: number) => (graph.nodes.find((n) => n.id === id)!.name.length * 7.2) / 2;
+  forceSimulation(nodes)
+    .force(
+      "link",
+      forceLink<SimNode, (typeof links)[number] & { source: number | SimNode; target: number | SimNode }>(links)
+        .id((d) => d.id)
+        .distance((l) => (l.kind === "parent" ? 70 : 130))
+        .strength((l) => (l.kind === "parent" ? 0.7 : Math.min(0.25, 0.05 * l.weight))),
+    )
+    .force("charge", forceManyBody().strength(-320))
+    // Room for the dot and for its name underneath, so labels don't pile up.
+    .force("collide", forceCollide<SimNode>().radius((d) => Math.max(radius(d.id) + 26, labelHalfWidth(d.id) + 8)))
+    .force("x", forceX().strength(0.04))
+    .force("y", forceY().strength(0.06))
+    .force("center", saved ? null : forceCenter(0, 0))
+    .stop()
+    .tick(400);
+  return Object.fromEntries(nodes.map((n) => [n.id, { x: n.x ?? 0, y: n.y ?? 0 }]));
+}
+
+function nodeRadius(item: TopicListItem): number {
+  return Math.min(26, 6 + 3.2 * Math.sqrt(Math.max(item.recent_count, item.entry_count ? 1 : 0)));
+}
+
+function boundsOf(pos: Pos) {
+  const pts = Object.values(pos);
+  if (!pts.length) return { x0: -100, x1: 100, y0: -100, y1: 100 };
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  return { x0: Math.min(...xs) - 80, x1: Math.max(...xs) + 80, y0: Math.min(...ys) - 40, y1: Math.max(...ys) + 40 };
+}
+
+const samePos = (a: Pos, b: Pos) =>
+  Object.keys(a).length === Object.keys(b).length &&
+  Object.entries(a).every(([id, p]) => b[Number(id)] && Math.abs(b[Number(id)].x - p.x) < 0.5 && Math.abs(b[Number(id)].y - p.y) < 0.5);
 
 function GraphView({ graph, selectedId, onSelect }: { graph: TopicGraph | null; selectedId: number | null; onSelect: (id: number) => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -110,50 +171,42 @@ function GraphView({ graph, selectedId, onSelect }: { graph: TopicGraph | null; 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [find, setFind] = useState("");
-  const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
-
-  // A static layout: run the force simulation to rest once per data change.
-  const layout = useMemo(() => {
-    if (!graph) return null;
-    const parents = new Set(graph.nodes.map((n) => n.parent_id).filter(Boolean));
-    const nodes: SimNode[] = graph.nodes.map((item) => ({
-      id: item.id,
-      item,
-      hub: parents.has(item.id),
-      r: Math.min(26, 6 + 3.2 * Math.sqrt(Math.max(item.recent_count, item.entry_count ? 1 : 0))),
-    }));
-    const links = graph.edges.map((e) => ({ ...e }));
-    const sim = forceSimulation(nodes)
-      .force(
-        "link",
-        forceLink<SimNode, (typeof links)[number] & { source: number | SimNode; target: number | SimNode }>(links)
-          .id((d) => d.id)
-          .distance((l) => (l.kind === "parent" ? 70 : 130))
-          .strength((l) => (l.kind === "parent" ? 0.7 : Math.min(0.25, 0.05 * l.weight))),
-      )
-      .force("charge", forceManyBody().strength(-320))
-      .force("collide", forceCollide<SimNode>().radius((d) => d.r + 26))
-      .force("x", forceX().strength(0.04))
-      .force("y", forceY().strength(0.06))
-      .force("center", forceCenter(0, 0))
-      .stop();
-    sim.tick(400);
-    const xs = nodes.map((n) => n.x ?? 0);
-    const ys = nodes.map((n) => n.y ?? 0);
-    return {
-      nodes,
-      links,
-      bounds: { x0: Math.min(...xs) - 80, x1: Math.max(...xs) + 80, y0: Math.min(...ys) - 40, y1: Math.max(...ys) + 40 },
-    };
-  }, [graph]);
+  const [saved, setSaved] = useState<Saved | null | undefined>(undefined); // undefined while loading
+  const [pos, setPos] = useState<Pos>({});
+  const [frame, setFrame] = useState(boundsOf({}));
+  const [saving, setSaving] = useState(false);
+  const { confirm, toast } = useDialogs();
+  const panDrag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const nodeDrag = useRef<{ id: number; x: number; y: number; nx: number; ny: number; moved: boolean } | null>(null);
 
   useEffect(() => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    api
+      .get<{ value: Saved | null }>("/api/ui-state/graph_layout")
+      .then((r) => setSaved(r.value))
+      .catch(() => setSaved(null));
+  }, []);
+
+  // The default layout: your saved one if there is one, otherwise automatic.
+  const base = useMemo(() => (graph && saved !== undefined ? runLayout(graph, saved) : null), [graph, saved]);
+
+  const nodes: GraphNode[] = useMemo(() => {
+    if (!graph) return [];
+    const parents = new Set(graph.nodes.map((n) => n.parent_id).filter(Boolean));
+    return graph.nodes.map((item) => ({ id: item.id, item, hub: parents.has(item.id), r: nodeRadius(item) }));
   }, [graph]);
 
+  const resetView = () => {
+    if (!base) return;
+    setPos(base);
+    setFrame(boundsOf(base));
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(resetView, [base]);
+
   // The panel only exists once there's a layout; measure it from then on.
-  const ready = layout != null;
+  const ready = base != null;
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -164,35 +217,67 @@ function GraphView({ graph, selectedId, onSelect }: { graph: TopicGraph | null; 
     return () => ro.disconnect();
   }, [ready]);
 
-  if (!layout) {
+  if (!graph || !base) {
     return <div className="h-[660px] rounded-[18px] bg-panel" />;
   }
 
-  // Fit the layout into the panel, then apply the user's zoom and pan.
-  const b = layout.bounds;
+  // Fit the layout's frame into the panel, then apply your zoom and pan. The
+  // frame only changes on reset, so dragging a topic never rescales the view.
+  const b = frame;
   const fit = Math.min(size.w / Math.max(1, b.x1 - b.x0), (size.h - 90) / Math.max(1, b.y1 - b.y0), 1.6);
   const scale = fit * zoom;
   const tx = size.w / 2 - ((b.x0 + b.x1) / 2) * scale + pan.x;
   const ty = size.h / 2 - ((b.y0 + b.y1) / 2) * scale + pan.y;
-  const pos = (n: SimNode) => ({ x: (n.x ?? 0) * scale + tx, y: (n.y ?? 0) * scale + ty });
+  const at = (id: number) => {
+    const p = pos[id] ?? base[id] ?? { x: 0, y: 0 };
+    return { x: p.x * scale + tx, y: p.y * scale + ty };
+  };
 
+  const changed = !samePos(pos, base);
   const neighbors = new Set<number>();
-  for (const l of layout.links) {
-    const s = (l.source as unknown as SimNode).id;
-    const t = (l.target as unknown as SimNode).id;
-    if (s === selectedId) neighbors.add(t);
-    if (t === selectedId) neighbors.add(s);
+  for (const e of graph.edges) {
+    if (e.source === selectedId) neighbors.add(e.target);
+    if (e.target === selectedId) neighbors.add(e.source);
   }
   const needle = find.trim().toLowerCase();
-  const matches = needle ? layout.nodes.filter((n) => n.item.name.toLowerCase().includes(needle)) : [];
+  const matches = needle ? nodes.filter((n) => n.item.name.toLowerCase().includes(needle)) : [];
 
-  const nodeColor = (n: SimNode) => {
+  const nodeColor = (n: GraphNode) => {
     if (n.id === selectedId) return "#2443C8";
     if (needle) return matches.includes(n) ? "#18242B" : "#C3CBCD";
     if (selectedId == null) return n.hub ? "#46535A" : "#18242B";
     if (neighbors.has(n.id)) return "#18242B";
     return n.hub ? "#46535A" : "#A9B4B7";
   };
+
+  const saveLayout = async () => {
+    setSaving(true);
+    try {
+      // Keep saved spots for topics not shown right now (other time ranges).
+      const next: Saved = { ...(saved ?? {}) };
+      for (const [id, p] of Object.entries(pos)) next[id] = [Math.round(p.x), Math.round(p.y)];
+      await api.put("/api/ui-state/graph_layout", { value: next });
+      setSaved(next);
+      toast("Layout saved. The graph opens like this from now on.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const forgetLayout = async () => {
+    const ok = await confirm({
+      title: "Go back to the automatic layout?",
+      body: "Your saved arrangement is forgotten and Daybook lays the graph out on its own again. Topics and links aren't changed.",
+      confirmLabel: "Use automatic layout",
+    });
+    if (!ok) return;
+    await api.del("/api/ui-state/graph_layout");
+    setSaved(null);
+  };
+
+  const btnBase = "h-[34px] cursor-pointer rounded-full border px-3 text-[13px] font-semibold disabled:cursor-default disabled:opacity-50";
+  const smallBtn = `${btnBase} border-line bg-panel text-ink hover:bg-hover`;
+  const primaryBtn = `${btnBase} border-accent bg-accent text-white hover:bg-accent-dark`;
 
   return (
     <section
@@ -201,23 +286,36 @@ function GraphView({ graph, selectedId, onSelect }: { graph: TopicGraph | null; 
       className="relative h-[660px] cursor-grab overflow-hidden rounded-[18px] bg-panel select-none active:cursor-grabbing"
       onPointerDown={(ev) => {
         if ((ev.target as Element).closest("[data-node],label,button")) return;
-        drag.current = { x: ev.clientX, y: ev.clientY, px: pan.x, py: pan.y };
+        panDrag.current = { x: ev.clientX, y: ev.clientY, px: pan.x, py: pan.y };
         ev.currentTarget.setPointerCapture(ev.pointerId);
       }}
       onPointerMove={(ev) => {
-        const d = drag.current;
+        const nd = nodeDrag.current;
+        if (nd) {
+          const dx = ev.clientX - nd.x;
+          const dy = ev.clientY - nd.y;
+          if (!nd.moved && Math.hypot(dx, dy) < 4) return;
+          nd.moved = true;
+          setPos((p) => ({ ...p, [nd.id]: { x: nd.nx + dx / scale, y: nd.ny + dy / scale } }));
+          return;
+        }
+        const d = panDrag.current;
         if (d) setPan({ x: d.px + ev.clientX - d.x, y: d.py + ev.clientY - d.y });
       }}
-      onPointerUp={() => (drag.current = null)}
+      onPointerUp={() => {
+        panDrag.current = null;
+        const nd = nodeDrag.current;
+        nodeDrag.current = null;
+        if (nd && !nd.moved) onSelect(nd.id);
+      }}
       onWheel={(ev) => setZoom((z) => Math.min(4, Math.max(0.4, z * (ev.deltaY < 0 ? 1.1 : 0.9))))}
     >
       <svg width={size.w} height={size.h} className="absolute inset-0" role="presentation">
-        {layout.links.map((l, i) => {
-          const s = l.source as unknown as SimNode;
-          const t = l.target as unknown as SimNode;
-          const a = pos(s);
-          const c = pos(t);
-          const touches = selectedId != null && (s.id === selectedId || t.id === selectedId);
+        {graph.edges.map((e, i) => {
+          if (!pos[e.source] || !pos[e.target]) return null;
+          const a = at(e.source);
+          const c = at(e.target);
+          const touches = selectedId != null && (e.source === selectedId || e.target === selectedId);
           return (
             <line
               key={i}
@@ -227,14 +325,14 @@ function GraphView({ graph, selectedId, onSelect }: { graph: TopicGraph | null; 
               y2={c.y}
               stroke={touches ? "#2443C8" : "#C3CBCD"}
               strokeWidth={touches ? 2 : 1.5}
-              strokeDasharray={l.kind === "parent" ? undefined : "5 5"}
+              strokeDasharray={e.kind === "parent" ? undefined : "5 5"}
             />
           );
         })}
-        {layout.nodes.map((n) => {
-          const p = pos(n);
+        {nodes.map((n) => {
+          const p = at(n.id);
           const selected = n.id === selectedId;
-          const strong = selected || n.hub;
+          const color = nodeColor(n);
           return (
             <g
               key={n.id}
@@ -243,21 +341,26 @@ function GraphView({ graph, selectedId, onSelect }: { graph: TopicGraph | null; 
               tabIndex={0}
               aria-label={`${n.item.name}, ${n.item.entry_count} ${n.item.entry_count === 1 ? "entry" : "entries"}`}
               aria-pressed={selected}
-              className="cursor-pointer outline-none [&:focus-visible>circle]:stroke-accent [&:focus-visible>circle]:stroke-[3px]"
-              onClick={() => onSelect(n.id)}
+              className="cursor-pointer outline-none active:cursor-grabbing [&:focus-visible>circle]:stroke-accent [&:focus-visible>circle]:stroke-[3px]"
+              onPointerDown={(ev) => {
+                ev.stopPropagation();
+                const cur = pos[n.id] ?? base[n.id];
+                nodeDrag.current = { id: n.id, x: ev.clientX, y: ev.clientY, nx: cur.x, ny: cur.y, moved: false };
+                box.current?.setPointerCapture(ev.pointerId);
+              }}
               onKeyDown={(ev) => (ev.key === "Enter" || ev.key === " ") && (ev.preventDefault(), onSelect(n.id))}
             >
-              <title>{`${n.item.name}: ${n.item.recent_count} recent, ${n.item.entry_count} in all`}</title>
+              <title>{`${n.item.name}: ${n.item.recent_count} recent, ${n.item.entry_count} in all. Drag to move.`}</title>
               {selected && <circle cx={p.x} cy={p.y} r={n.r + 6} fill="#DCE3F8" />}
-              <circle cx={p.x} cy={p.y} r={n.r} fill={nodeColor(n)} stroke="#FFFFFF" strokeWidth={2} />
+              <circle cx={p.x} cy={p.y} r={n.r} fill={color} stroke="#FFFFFF" strokeWidth={2} />
               <text
                 x={p.x}
                 y={p.y + n.r + 15}
                 textAnchor="middle"
                 className="font-sans"
-                fontSize={strong ? 14 : 13}
+                fontSize={selected || n.hub ? 14 : 13}
                 fontWeight={selected ? 700 : n.hub ? 600 : 500}
-                fill={selected ? "#1A3299" : nodeColor(n) === "#A9B4B7" || nodeColor(n) === "#C3CBCD" ? "#56636B" : "#18242B"}
+                fill={selected ? "#1A3299" : color === "#A9B4B7" || color === "#C3CBCD" ? "#56636B" : "#18242B"}
                 stroke="#FFFFFF"
                 strokeWidth={4}
                 strokeLinejoin="round"
@@ -287,7 +390,30 @@ function GraphView({ graph, selectedId, onSelect }: { graph: TopicGraph | null; 
           className="min-w-0 flex-1 border-0 bg-transparent text-ink outline-none"
         />
       </label>
-      <div className="absolute bottom-3.5 left-4 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted">
+
+      <div className="absolute top-3.5 right-4 flex flex-wrap justify-end gap-2">
+        {changed && (
+          <button type="button" className={primaryBtn} onClick={saveLayout} disabled={saving}>
+            Save layout
+          </button>
+        )}
+        <button
+          type="button"
+          className={smallBtn}
+          onClick={resetView}
+          disabled={!changed && zoom === 1 && pan.x === 0 && pan.y === 0}
+          title={saved ? "Back to your saved layout" : "Back to the automatic layout"}
+        >
+          Reset view
+        </button>
+        {saved && (
+          <button type="button" className={smallBtn} onClick={forgetLayout} title="Forget your saved layout">
+            Use automatic layout
+          </button>
+        )}
+      </div>
+
+      <div className="absolute right-16 bottom-3.5 left-4 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted">
         <span className="flex items-center gap-1.5">
           <span className="h-0.5 w-[18px] bg-muted" />
           Belongs to
@@ -296,7 +422,7 @@ function GraphView({ graph, selectedId, onSelect }: { graph: TopicGraph | null; 
           <span className="w-[18px] border-t-2 border-dashed border-muted" />
           Mentioned together
         </span>
-        <span>Bigger dots come up more often.</span>
+        <span>Bigger dots come up more often. Drag a topic to move it.</span>
       </div>
       <div className="absolute right-3.5 bottom-3.5 flex flex-col gap-1.5">
         {[

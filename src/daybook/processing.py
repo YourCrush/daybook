@@ -48,6 +48,16 @@ class TopicOut(BaseModel):
     excerpt: str = Field(description="Short phrase copied from the transcript")
 
 
+class FollowupOut(BaseModel):
+    question: str
+    about: str = Field(description="Short phrase copied from the transcript that the question is about")
+
+
+class FinishedTodoOut(BaseModel):
+    todo_id: int = Field(description="Id from the list of open to-dos")
+    quote: str = Field(description="The words from the transcript that say it's done")
+
+
 class Understanding(BaseModel):
     title: str
     summary: str
@@ -56,6 +66,11 @@ class Understanding(BaseModel):
     todos: list[TodoOut]
     topics: list[TopicOut]
     people: list[str]
+    followups: list[FollowupOut] = Field(default_factory=list)
+    finished_todos: list[FinishedTodoOut] = Field(default_factory=list)
+
+
+MAX_FOLLOWUPS = 3
 
 
 # ---- vocabulary correction ---------------------------------------------------
@@ -149,9 +164,26 @@ def format_topic_index(topics: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def format_open_todos(todos: list[dict]) -> str:
+    if not todos:
+        return "Open to-dos from earlier entries: (none)"
+    lines = ["Open to-dos from earlier entries (id | to-do | due):"]
+    for t in todos:
+        lines.append(f"{t['id']} | {t['text']} | {t['due_date'] or '-'}")
+    return "\n".join(lines)
+
+
+def format_answers(answers: list[dict]) -> str:
+    lines = ["After recording, the speaker answered these follow-up questions. Treat the answers as part of the entry:"]
+    for a in answers:
+        lines.append(f"Q: {a['question']}\nA: {a['answer']}")
+    return "\n\n".join(lines)
+
+
 def understand(
     llm, *, model: str, transcript: str, recorded_at: datetime, topics: list[dict],
-    strictness: int, entry_id: str,
+    strictness: int, entry_id: str, ask_followups: bool = False,
+    open_todos: list[dict] | None = None, answers: list[dict] | None = None,
 ) -> Understanding:
     system = [
         {
@@ -166,11 +198,18 @@ def understand(
             "cache_control": {"type": "ephemeral"},
         },
     ]
-    user = (
-        f"Recorded {recorded_at:%A, %B %d, %Y at %I:%M %p} (date: {recorded_at:%Y-%m-%d}).\n\n"
-        f"<transcript>\n{transcript}\n</transcript>"
-    )
-    return llm.structured(
+    parts = [
+        f"Recorded {recorded_at:%A, %B %d, %Y at %I:%M %p} (date: {recorded_at:%Y-%m-%d}).",
+        format_open_todos(open_todos or []),
+        "Follow-up questions: ask up to 3 if they're worth it."
+        if ask_followups
+        else "Follow-up questions: don't ask any this time (return an empty list).",
+        f"<transcript>\n{transcript}\n</transcript>",
+    ]
+    if answers:
+        parts.append(format_answers(answers))
+    user = "\n\n".join(parts)
+    result = llm.structured(
         task="understanding",
         model=model,
         system=system,
@@ -179,6 +218,12 @@ def understand(
         effort="medium",
         entry_id=entry_id,
     )
+    if not ask_followups:
+        result.followups = []
+    result.followups = [f for f in result.followups if f.question.strip()][:MAX_FOLLOWUPS]
+    known = {t["id"] for t in open_todos or []}
+    result.finished_todos = [f for f in result.finished_todos if f.todo_id in known]
+    return result
 
 
 # ---- filing --------------------------------------------------------------------
@@ -203,18 +248,32 @@ def locate_excerpt(excerpt: str, segments: list[dict]) -> tuple[float | None, fl
     return None, None
 
 
+def resolve_topic(conn, topic_id: int | None) -> int | None:
+    """Follow merges: a topic merged into another stands for that one."""
+    for _ in range(10):
+        if topic_id is None:
+            return None
+        row = conn.execute("SELECT merged_into FROM topics WHERE id = ? AND deleted_at IS NULL", (topic_id,)).fetchone()
+        if row is None:
+            return None
+        if row["merged_into"] is None:
+            return topic_id
+        topic_id = row["merged_into"]
+    return topic_id
+
+
 def _find_topic(conn, name: str) -> int | None:
     row = conn.execute(
         "SELECT id FROM topics WHERE name = ? COLLATE NOCASE AND deleted_at IS NULL", (name,)
     ).fetchone()
     if row:
-        return row["id"]
+        return resolve_topic(conn, row["id"])
     row = conn.execute(
         "SELECT a.topic_id FROM topic_aliases a JOIN topics t ON t.id = a.topic_id "
         "WHERE a.alias = ? COLLATE NOCASE AND t.deleted_at IS NULL",
         (name,),
     ).fetchone()
-    return row["topic_id"] if row else None
+    return resolve_topic(conn, row["topic_id"]) if row else None
 
 
 def file_entry(db: Database, entry_id: str, u: Understanding, segments: list[dict]) -> dict:
@@ -224,10 +283,22 @@ def file_entry(db: Database, entry_id: str, u: Understanding, segments: list[dic
     with db.write() as conn:
         # Re-filing replaces this entry's earlier links and to-dos (never other entries').
         conn.execute("DELETE FROM entry_topics WHERE entry_id = ?", (entry_id,))
-        conn.execute(
-            "UPDATE todos SET deleted_at = ? WHERE entry_id = ? AND done_at IS NULL AND deleted_at IS NULL",
-            (now, entry_id),
-        )
+        # Open to-dos you've edited (notes, a date or topic you set) are kept;
+        # an untouched one is kept only if Claude lists it again.
+        earlier = {
+            r["id"]: r
+            for r in conn.execute(
+                "SELECT id, text, notes, edited FROM todos"
+                " WHERE entry_id = ? AND done_at IS NULL AND deleted_at IS NULL",
+                (entry_id,),
+            ).fetchall()
+        }
+        kept_texts = {_norm(r["text"]) for r in earlier.values()}
+        relisted = {_norm(t.text) for t in u.todos}
+        for todo_id, r in earlier.items():
+            if not (r["notes"] or r["edited"]) and _norm(r["text"]) not in relisted:
+                conn.execute("UPDATE todos SET deleted_at = ?, deleted_by = 'refile' WHERE id = ?", (now, todo_id))
+                kept_texts.discard(_norm(r["text"]))
 
         name_to_id: dict[str, int] = {}
         pending_parents: list[tuple[int, str]] = []
@@ -236,7 +307,7 @@ def file_entry(db: Database, entry_id: str, u: Understanding, segments: list[dic
             if t.existing_topic_id is not None:
                 row = conn.execute(
                     "SELECT id, name FROM topics WHERE id = ? AND deleted_at IS NULL",
-                    (t.existing_topic_id,),
+                    (resolve_topic(conn, t.existing_topic_id),),
                 ).fetchone()
                 if row:
                     topic_id = row["id"]
@@ -291,12 +362,15 @@ def file_entry(db: Database, entry_id: str, u: Understanding, segments: list[dic
                     (a, b),
                 )
         if unique:
+            # Mentioning an archived topic again brings it back.
             conn.execute(
-                f"UPDATE topics SET updated_at = ? WHERE id IN ({','.join('?' * len(unique))})",
+                f"UPDATE topics SET updated_at = ?, archived_at = NULL WHERE id IN ({','.join('?' * len(unique))})",
                 (now, *unique),
             )
 
         for todo in u.todos:
+            if _norm(todo.text) in kept_texts:
+                continue
             topic_id = name_to_id.get(todo.topic.strip().lower()) if todo.topic else None
             if todo.topic and topic_id is None:
                 topic_id = _find_topic(conn, todo.topic)
@@ -320,6 +394,10 @@ def file_entry(db: Database, entry_id: str, u: Understanding, segments: list[dic
             ),
         )
     return {"created_topics": created, "topic_ids": sorted(set(linked))}
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
 
 
 def _valid_date(value: str | None) -> str | None:
