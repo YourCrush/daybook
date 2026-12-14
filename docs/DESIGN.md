@@ -30,9 +30,7 @@ A personal, single-user desktop app you talk to about your day. It records you (
 - **Mixed personal and work content.**
 
 ### Later
-- Backup and sync.
-- Spoken follow-up questions (text-to-speech). Text-only to start, see the open questions.
-- A global hotkey to start and stop recording from anywhere.
+- Sync between computers. Phase 4 added backup and restore instead (see its decisions).
 
 ## Hardware and environment
 - Built and tested on Windows 11 with an NVIDIA RTX 3080 Ti (12 GB). Blackwell cards (RTX 50 series) need a PyTorch build for CUDA 12.8 or later, which the pinned cu130 wheels are.
@@ -154,7 +152,7 @@ You tick the proposals you want, then apply them. Every applied operation is wri
 - **Generate on demand:** "Summarize everything about Project X since September", "What did I tell myself I'd do this week?" The result can be saved as a note.
 
 ## Rollups
-- Daily (optional), weekly and monthly, generated on schedule or on demand.
+- Daily, weekly and monthly, written when you ask, with the cost shown first. A schedule is optional and off by default.
 - Each covers what happened, progress by topic, open and closed to-dos, mood trend, and anything recurring or unresolved.
 - Stored as notes and linked to the entries they summarize.
 
@@ -217,7 +215,7 @@ Every screen in the table below was mocked up before it was built.
 | **Mood** | Mood over time, with entries attached to each point. |
 | **Rollups** | Weekly and monthly summaries. |
 | **Tidy up** | The proposal list with checkboxes, apply, and undo history. |
-| **Settings** | API key, microphone, transcription engine, follow-up behavior, retention, vocabulary, data folder. |
+| **Settings** | API key, microphone, shortcut, closing to the tray, transcription engine, follow-up behavior, retention, backup, vocabulary, data folder. |
 
 ## Build phases
 1. **Core loop:**
@@ -226,7 +224,7 @@ Every screen in the table below was mocked up before it was built.
    - Today and Entry screens, Markdown mirror.
 2. **Finding things:** topic tree and graph, search (FTS + semantic), chat with citations.
 3. **Extras:** follow-ups, to-do and mood screens, rollups, tidy-up with undo, learning from edits, Trash.
-4. **Later:** backup and sync, global hotkey, spoken follow-ups, tray icon.
+4. **Desktop and Mac:** backup and restore, global hotkey, tray icon, spoken follow-ups, macOS support, manual rollups with cost estimates, CI on Windows and macOS.
 
 ### Decisions made while building phase 1
 - **Transcribe 2 works on Windows.** It runs through transformers 5.27 in bf16, using about 4.5 GB of GPU memory. On the 3080 Ti, a 28-second clip takes about 1 second once the model is loaded. Parakeet isn't needed.
@@ -259,7 +257,17 @@ Every screen in the table below was mocked up before it was built.
 - **The topic graph can be arranged by hand.** Dragged positions are pinned and saved as your layout (in the database, not the browser). New topics settle around the pinned ones. The collision radius allows for each topic's label so names don't overlap.
 - **The README's screenshots come from a scripted demo journal** (`scripts/demo_data.py`, `scripts/screenshots.mjs`). They never use real entries or show the real API key.
 
+### Decisions made while building phase 4
+- **Rollups are off until you turn them on.** Each one is a billed Claude request, so nothing is written on a schedule by default. The Rollups page offers last week, this week so far, last month and this month so far, each with its entry count and a cost range. Every write, and every rewrite, confirms the cost first. The estimate counts the prompt at about 3 characters per token and assumes 1,500 to 5,000 output tokens, priced from a small table in `pricing.py`. A quick period that already has a rollup opens it rather than writing a duplicate.
+- **Backup, not sync.** Syncing a SQLite database through a cloud folder risks corrupting it and needs conflict handling for little gain with one user. A backup is a single zip: a snapshot taken with SQLite's backup API (safe while the app is writing), notes, settings, and optionally audio (stored without recompression). It's written as `.partial` and renamed, so a half-written file never looks like a backup. The API key stays in the credential store and isn't included.
+- **Backups are kept unless you say otherwise.** The default is to keep every backup. "Keep the newest N" only ever removes files matching Daybook's own naming pattern in that folder.
+- **Restore never deletes the current journal.** It's staged, then applied at the next start, before the database opens: the current database, settings, notes and audio are moved to `before restore <date>` in the data folder, and the backup is unpacked (with a path check on every file). Daybook restarts itself to do it. Backups from a newer schema, or files that aren't Daybook backups, are refused.
+- **Global hotkey: RegisterHotKey on Windows, pynput on macOS.** RegisterHotKey reports a shortcut another program already holds, and Settings shows that. The default is Ctrl+Alt+D: Ctrl+Shift+Space was taken on the development machine. On a Mac it stays Ctrl+Option+D, since Cmd+Option+D hides the Dock, and it needs Accessibility permission. The hotkey and tray only start with the app window, never in browser mode, so a development session can't grab a system-wide key or the microphone.
+- **Closing the window keeps Daybook in the tray on Windows** (pystray), so the hotkey keeps working. A tray menu offers Open, Start/Stop recording and Quit, the icon turns red while recording, and a setting makes closing quit instead. A short system sound confirms each start and stop.
+- **Follow-up questions are read aloud by the window's own speech synthesis** (Web Speech API, preferring a local voice in your language). No extra model, nothing sent anywhere. Speech stops when you start answering by voice, so the question isn't recorded.
+- **macOS uses the Apple GPU through PyTorch's MPS backend**, fp16 for embeddings and bf16 for speech when the Mac supports it. If an operation fails on MPS, that recording is retried on the CPU and the model stays on the CPU until it unloads. `DAYBOOK_DEVICE=cpu` forces the CPU. `install.sh` builds a small app bundle in `~/Applications` with a microphone usage description.
+- **CI runs on GitHub Actions** (the repository is public): ruff and pytest on Windows and macOS, `install.sh` on a Mac, and the UI type check and build. A manual run also transcribes a sample spoken with the Mac's `say` command, to check speech on a Mac CPU. The Mac build has only been checked this way, not used day to day.
+
 ## Open questions
-- **Reading follow-up questions aloud:** answers can be spoken now, but questions are text only. Is text-to-speech worth adding later?
 - **Name:** "Daybook" is a placeholder.
 - **Claude model per task, and cost:** to estimate once the prompts exist.

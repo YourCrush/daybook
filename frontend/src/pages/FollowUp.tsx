@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ApiError, type EntryDetail } from "../api";
+import { api, ApiError, type EntryDetail, type Settings } from "../api";
 import { useDialogs } from "../components/Confirm";
 import { Button, MoodChip, Panel } from "../components/ui";
 import { clock, duration } from "../format";
 import { usePolled } from "../hooks";
 import { entryHref, go } from "../router";
+import { canSpeak, speak, stopSpeaking } from "../speak";
 
 export default function FollowUpPage({ id }: { id: string }) {
   const { data: e, error, refresh } = usePolled(() => api.get<EntryDetail>(`/api/entries/${id}`), 60000);
@@ -13,6 +14,15 @@ export default function FollowUpPage({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const finishing = useRef(false);
+  const [speakOn, setSpeakOn] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    api
+      .get<Settings>("/api/settings")
+      .then((x) => setSpeakOn(x.speak_questions))
+      .catch(() => setSpeakOn(false));
+    return stopSpeaking;
+  }, []);
 
   const questions = e?.followups ?? [];
   const current = questions.find((q) => q.status === "open") ?? null;
@@ -26,6 +36,13 @@ export default function FollowUpPage({ id }: { id: string }) {
     if (r.refiling) toast("Thanks. Daybook is updating the entry with your answers.");
     go(`entry/${id}`);
   };
+
+  // Read each new question aloud, if that's turned on.
+  const currentId = current?.id;
+  useEffect(() => {
+    if (speakOn && current) speak(current.question);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentId, speakOn]);
 
   // Once every question is answered or skipped, the round is over.
   useEffect(() => {
@@ -78,9 +95,26 @@ export default function FollowUpPage({ id }: { id: string }) {
             </span>
           </span>
         </div>
-        <h1 id="q-h" className="m-0 max-w-[30ch] font-serif text-[30px] leading-[1.3] font-medium tracking-[-0.01em]">
-          {current.question}
-        </h1>
+        <div className="flex items-start gap-3">
+          <h1 id="q-h" className="m-0 max-w-[30ch] font-serif text-[30px] leading-[1.3] font-medium tracking-[-0.01em]">
+            {current.question}
+          </h1>
+          {canSpeak && (
+            <button
+              type="button"
+              onClick={() => speak(current.question)}
+              aria-label="Read the question aloud"
+              title="Read the question aloud"
+              className="mt-1.5 flex h-9 w-9 flex-none cursor-pointer items-center justify-center rounded-full border border-line bg-panel text-ink hover:bg-hover"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M11 5 6 9H3v6h3l5 4V5z" />
+                <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+              </svg>
+            </button>
+          )}
+        </div>
         {current.about && (
           <p className="m-0 text-sm text-muted">
             About “{current.about}”.{" "}
@@ -176,6 +210,7 @@ function VoiceAnswer({ onText, onError }: { onText: (text: string) => void; onEr
 
   const toggle = async () => {
     if (state === "idle") {
+      stopSpeaking(); // so the microphone doesn't pick up the question being read
       try {
         await api.post("/api/followups/voice/start");
         started.current = Date.now();

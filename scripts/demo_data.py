@@ -21,7 +21,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from daybook import tidy  # noqa: E402
+from daybook import backup, tidy  # noqa: E402
+from daybook.config import Paths  # noqa: E402
 from daybook.db import Database, to_json  # noqa: E402
 from daybook.processing import Understanding, file_entry  # noqa: E402
 
@@ -445,7 +446,16 @@ def main(folder: Path) -> None:
             return changes
 
     tidy.review(db, Canned(), "claude-opus-5-5")
-    print(f"Made a demo journal with {len(ids)} entries in {folder}")
+
+    # A weekly backup into a folder next to the journal, with one backup made.
+    backups = folder.parent / f"{folder.name} backups"
+    settings = json.loads((folder / "settings.json").read_text())
+    settings["backup"] = {"folder": str(backups), "every": "weekly", "keep": 10, "include_audio": True}
+    (folder / "settings.json").write_text(json.dumps(settings, indent=2))
+    paths = Paths(folder)
+    paths.ensure()
+    backup.create(db, paths, backups, include_audio=True, keep=10)
+    print(f"Made a demo journal with {len(ids)} entries in {folder}, and a backup in {backups}")
 
 
 if __name__ == "__main__":

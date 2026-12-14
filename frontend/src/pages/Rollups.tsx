@@ -28,6 +28,26 @@ interface Rollup extends RollupItem {
   todos: { new: number; finished: number; still_open: string[] };
 }
 
+interface Estimate {
+  entries: number;
+  model: string;
+  title: string;
+  start: string;
+  end: string;
+  low_usd: number | null;
+  high_usd: number | null;
+}
+
+interface QuickPeriod {
+  key: string;
+  label: string;
+  kind: "weekly" | "monthly" | "custom";
+  start: string;
+  end: string;
+  estimate: Estimate;
+  existing_id: number | null;
+}
+
 const GROUPS: { kind: RollupItem["kind"]; label: string }[] = [
   { kind: "weekly", label: "Weekly" },
   { kind: "monthly", label: "Monthly" },
@@ -42,15 +62,38 @@ export default function RollupsPage({ selectedId }: { selectedId: number | null 
   const [rollup, setRollup] = useState<Rollup | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [picking, setPicking] = useState(false);
+  const [periods, setPeriods] = useState<QuickPeriod[] | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const { confirm } = useDialogs();
 
   const loadList = () => api.get<RollupItem[]>("/api/rollups").then(setList);
+  const loadPeriods = () => api.get<QuickPeriod[]>("/api/rollups/periods").then(setPeriods);
   useEffect(() => {
     loadList();
+    loadPeriods();
     api.get<Settings>("/api/settings").then(setSettings);
   }, []);
+
+  const saveSchedule = async (key: "daily" | "weekly" | "monthly", on: boolean) => {
+    setSettings(await api.patch<Settings>("/api/settings", { rollups: { [key]: on } }));
+  };
+
+  // Every rollup is a billed request, so say what it covers and roughly costs first.
+  const writeAfterConfirm = async (kind: QuickPeriod["kind"], est: Estimate) => {
+    setProblem(null);
+    if (est.entries === 0) {
+      setProblem(`There are no filed entries for ${est.title}, so there's nothing to write up.`);
+      return;
+    }
+    const cost = est.low_usd != null && est.high_usd != null ? `, about ${costRange(est.low_usd, est.high_usd)}` : "";
+    const ok = await confirm({
+      title: `Write a rollup for ${est.title}?`,
+      body: `It covers ${est.entries} ${est.entries === 1 ? "entry" : "entries"} and is one Claude request${cost}, billed to your API key.`,
+      confirmLabel: "Write rollup",
+    });
+    if (ok) run("Writing", () => api.post<Rollup>("/api/rollups", { kind, start: est.start, end: est.end }));
+  };
 
   const id = selectedId ?? list?.[0]?.id ?? null;
   useEffect(() => {
@@ -63,7 +106,7 @@ export default function RollupsPage({ selectedId }: { selectedId: number | null 
     setProblem(null);
     try {
       const r = await f();
-      await loadList();
+      await Promise.all([loadList(), loadPeriods()]);
       go(href("rollups", { id: r.id }).slice(2));
       setRollup(r);
       setPicking(false);
@@ -76,9 +119,13 @@ export default function RollupsPage({ selectedId }: { selectedId: number | null 
 
   const rewrite = async () => {
     if (!rollup) return;
+    const est = await api
+      .get<Estimate>(`/api/rollups/estimate?kind=custom&start=${rollup.start_date}&end=${rollup.end_date}`)
+      .catch(() => null);
+    const cost = est?.low_usd != null && est.high_usd != null ? ` It's one Claude request, about ${costRange(est.low_usd, est.high_usd)}.` : "";
     const ok = await confirm({
       title: "Write this rollup again?",
-      body: "Daybook writes a fresh version from the entries as they are now. The current version moves to Trash, so you can get it back.",
+      body: `Daybook writes a fresh version from the entries as they are now. The current version moves to Trash, so you can get it back.${cost}`,
       confirmLabel: "Rewrite",
     });
     if (ok) run("Rewriting", () => api.post<Rollup>(`/api/rollups/${rollup.id}/rewrite`));
@@ -90,14 +137,45 @@ export default function RollupsPage({ selectedId }: { selectedId: number | null 
         <h1 id="ru-h" className="mt-0 mb-2.5 font-serif text-[32px] leading-[1.15] font-medium">
           Rollups
         </h1>
-        <Button className="mb-3" onClick={() => setPicking((p) => !p)}>
-          Write one for any dates
-        </Button>
-        {picking && <PickDates busy={!!working} onWrite={(start, end) => run("Writing", () => api.post<Rollup>("/api/rollups", { start, end }))} />}
+        <section aria-labelledby="write-h" className="mb-3 flex flex-col gap-0.5 rounded-xl bg-panel p-2.5">
+          <h2 id="write-h" className="mx-2 mt-1 mb-1 text-[13px] font-semibold text-muted">
+            Write a rollup
+          </h2>
+          {periods?.map((p) => (
+            <button
+              key={p.key}
+              type="button"
+              disabled={!!working}
+              onClick={() => (p.existing_id ? go(href("rollups", { id: p.existing_id }).slice(2)) : writeAfterConfirm(p.kind, p.estimate))}
+              className="flex cursor-pointer items-baseline justify-between gap-3 rounded-lg border-0 bg-transparent px-2 py-1.5 text-left text-sm text-ink hover:bg-sidebar disabled:cursor-default disabled:opacity-60"
+            >
+              <span className="font-semibold">{p.label}</span>
+              <span className="text-[13px] text-muted">{p.existing_id ? "Written" : periodNote(p.estimate)}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-expanded={picking}
+            onClick={() => setPicking((v) => !v)}
+            className="cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1.5 text-left text-sm font-semibold text-accent hover:bg-sidebar"
+          >
+            Pick dates…
+          </button>
+          {picking && (
+            <PickDates
+              busy={!!working}
+              onWrite={async (start, end) => {
+                try {
+                  writeAfterConfirm("custom", await api.get<Estimate>(`/api/rollups/estimate?kind=custom&start=${start}&end=${end}`));
+                } catch (e) {
+                  setProblem(e instanceof ApiError ? e.message : "Couldn't check those dates.");
+                }
+              }}
+            />
+          )}
+        </section>
         {list && list.length === 0 && (
-          <p className="m-0 px-2.5 text-sm leading-normal text-muted">
-            No rollups yet. The first weekly one is written Sunday evening, once you have entries that week.
-          </p>
+          <p className="m-0 px-2.5 text-sm leading-normal text-muted">No rollups yet. Pick a period above to write your first one.</p>
         )}
         {GROUPS.map((g) => {
           const items = (list ?? []).filter((r) => r.kind === g.kind);
@@ -118,11 +196,7 @@ export default function RollupsPage({ selectedId }: { selectedId: number | null 
             </div>
           );
         })}
-        {settings && (
-          <p className="mx-2.5 mt-3.5 mb-0 text-[13px] leading-normal text-[#46535A]">
-            {scheduleText(settings.rollups)} <a href="#/settings">Change</a>
-          </p>
-        )}
+        {settings && <Schedule s={settings.rollups} onChange={saveSchedule} />}
       </nav>
 
       <div className="flex min-w-0 flex-[4_1_560px] flex-col gap-4">
@@ -139,14 +213,51 @@ export default function RollupsPage({ selectedId }: { selectedId: number | null 
   );
 }
 
-function scheduleText(s: Settings["rollups"]): string {
-  const parts = [];
-  if (s.daily) parts.push("daily ones at 9 PM");
-  if (s.weekly) parts.push("weekly ones Sunday at 8 PM");
-  if (s.monthly) parts.push("monthly ones on the 1st");
-  if (!parts.length) return "Rollups are only written when you ask.";
-  const text = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
-  return `${text[0].toUpperCase()}${text.slice(1)} are written for you.`;
+export function costRange(low: number, high: number): string {
+  const fmt = (usd: number) => (usd < 1 ? `${Math.max(1, Math.round(usd * 100))}¢` : `$${usd.toFixed(2)}`);
+  const lo = fmt(low);
+  const hi = fmt(high);
+  return lo === hi ? lo : `${lo}–${hi}`;
+}
+
+function periodNote(e: Estimate): string {
+  if (e.entries === 0) return "No entries";
+  const n = `${e.entries} ${e.entries === 1 ? "entry" : "entries"}`;
+  return e.low_usd != null && e.high_usd != null ? `${n}, ${costRange(e.low_usd, e.high_usd)}` : n;
+}
+
+const SCHEDULE = [
+  ["weekly", "Weekly", "Sunday at 8 PM"],
+  ["monthly", "Monthly", "on the 1st, for the month before"],
+  ["daily", "Daily", "every evening at 9 PM"],
+] as const;
+
+function Schedule({ s, onChange }: { s: Settings["rollups"]; onChange: (key: "daily" | "weekly" | "monthly", on: boolean) => void }) {
+  return (
+    <section aria-labelledby="auto-h" className="mt-4 flex flex-col gap-2 px-2.5">
+      <h2 id="auto-h" className="m-0 text-[13px] font-semibold text-muted">
+        Write automatically
+      </h2>
+      {SCHEDULE.map(([key, label, hint]) => (
+        <label key={key} className="flex items-start gap-2.5 text-sm leading-snug">
+          <input
+            type="checkbox"
+            checked={s[key]}
+            onChange={(e) => onChange(key, e.target.checked)}
+            className="mt-0.5 h-4 w-4 flex-none accent-accent"
+          />
+          <span>
+            <span className="font-semibold">{label}</span> <span className="text-muted">{hint}</span>
+          </span>
+        </label>
+      ))}
+      <p className="m-0 text-[13px] leading-normal text-[#46535A]">
+        {s.daily || s.weekly || s.monthly
+          ? "Each is one Claude request, and only for periods with entries."
+          : "All off, so rollups are only written when you ask."}
+      </p>
+    </section>
+  );
 }
 
 function PickDates({ busy, onWrite }: { busy: boolean; onWrite: (start: string, end: string) => void }) {
@@ -172,7 +283,7 @@ function PickDates({ busy, onWrite }: { busy: boolean; onWrite: (start: string, 
         <input type="date" value={end} min={start} max={today} onChange={(e) => setEnd(e.target.value)} className={field} />
       </label>
       <Button type="submit" variant="primary" disabled={busy || !start || !end}>
-        Write rollup
+        Continue
       </Button>
     </form>
   );

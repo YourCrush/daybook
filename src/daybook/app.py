@@ -1,7 +1,8 @@
 """Entry point: ``uv run daybook``.
 
 Starts the backend on a free localhost port, then opens the Daybook window
-(pywebview, using Microsoft Edge WebView2). Closing the window stops everything.
+(pywebview: Microsoft Edge WebView2 on Windows, WebKit on macOS). On Windows,
+closing the window can keep Daybook in the tray; quitting stops everything.
 
 Options:
   --browser     don't open a window; print the URL to open in a browser instead
@@ -11,11 +12,13 @@ Options:
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import logging.handlers
 import os
 import secrets
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -25,6 +28,7 @@ import uvicorn
 
 from . import (
     __version__,
+    backup,
     models,  # noqa: F401  (sets Hugging Face env quieting before imports)
 )
 from .api import WEB_DIR, AppState, create_app
@@ -78,8 +82,19 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def single_instance_lock(paths: Paths):
-    """Hold a lock file for the app's lifetime. Returns None if another Daybook runs."""
+def single_instance_lock(paths: Paths, wait_s: float = 0):
+    """Hold a lock file for the app's lifetime. Returns None if another Daybook runs.
+
+    After a restart the old process may still be closing, so wait_s allows a grace period."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        handle = _try_lock(paths)
+        if handle is not None or time.monotonic() >= deadline:
+            return handle
+        time.sleep(0.25)
+
+
+def _try_lock(paths: Paths):
     lock_path = paths.root / ".daybook.lock"
     handle = open(lock_path, "a+")  # noqa: SIM115 - kept open on purpose
     try:
@@ -102,8 +117,29 @@ def show_error(message: str) -> None:
         import ctypes
 
         ctypes.windll.user32.MessageBoxW(None, message, "Daybook", 0x10)
+    elif sys.platform == "darwin":
+        script = f'display alert "Daybook" message {json.dumps(message)} as critical'
+        subprocess.run(["osascript", "-e", script], check=False)
     else:
         print(message, file=sys.stderr)
+
+
+def mac_app_identity() -> None:
+    """Show "Daybook" and its icon in the Mac menu bar and Dock, not Python's."""
+    try:
+        from AppKit import NSApplication, NSImage
+        from Foundation import NSBundle
+
+        bundle = NSBundle.mainBundle()
+        info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
+        if info is not None:
+            info["CFBundleName"] = "Daybook"
+        icon = WEB_DIR / "daybook-mac.png"
+        if icon.exists():
+            image = NSImage.alloc().initWithContentsOfFile_(str(icon))
+            NSApplication.sharedApplication().setApplicationIconImage_(image)
+    except Exception:
+        log.debug("Couldn't set the Mac app name and icon", exc_info=True)
 
 
 def build_state(paths: Paths, token: str) -> AppState:
@@ -174,12 +210,15 @@ def main(argv: list[str] | None = None) -> int:
     paths = Paths(default_data_dir())
     paths.ensure()
     capture_console(paths)
-    lock = single_instance_lock(paths)
+    lock = single_instance_lock(paths, wait_s=20 if os.environ.pop("DAYBOOK_RESTARTING", None) else 0)
     if lock is None:
-        show_error("Daybook is already running.")
+        show_error("Daybook is already running. Look for it in the tray or the taskbar.")
         return 1
     setup_logging(paths)
     log.info("Daybook %s starting; data folder %s", __version__, paths.root)
+    moved_to = backup.apply_pending_restore(paths)
+    if moved_to:
+        log.info("Restored a backup; the journal from before is in %s", moved_to)
 
     token = os.environ.get("DAYBOOK_DEV_TOKEN") or secrets.token_urlsafe(24)
     state = build_state(paths, token)
@@ -188,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     state.pipeline.start()
     start_daily(state.db, paths)
     state.rollups.start()
+    backup.start_schedule(state.db, paths, state.settings)
 
     server = uvicorn.Server(
         uvicorn.Config(create_app(state), host="127.0.0.1", port=state.port, log_level="warning")
@@ -200,6 +240,12 @@ def main(argv: list[str] | None = None) -> int:
         time.sleep(0.05)
     url = f"http://127.0.0.1:{state.port}/#token={token}"
 
+    from .desktop import Desktop
+
+    desktop = Desktop(state, stop_server=lambda: setattr(server, "should_exit", True), with_window=not args.browser)
+    state.desktop = desktop
+    desktop.start()
+
     try:
         if args.browser:
             print(f"Daybook is running. Open this in a browser:\n  {url}\nPress Ctrl+C to stop.")
@@ -208,24 +254,36 @@ def main(argv: list[str] | None = None) -> int:
         else:
             import webview
 
-            webview.create_window(
+            window = webview.create_window(
                 "Daybook", url, width=1440, height=940, min_size=(960, 640),
                 background_color="#EEF1F0", text_select=True,
             )
+            desktop.attach_window(window)
             icon = WEB_DIR / "daybook.ico"
             if sys.platform == "win32":
                 # Group the window under its own taskbar entry and icon, not Python's.
                 import ctypes
 
                 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Daybook.App")
+            elif sys.platform == "darwin":
+                mac_app_identity()
             webview.start(icon=str(icon) if icon.exists() else None)
     except KeyboardInterrupt:
         pass
     finally:
         log.info("Shutting down")
+        desktop.stop()
         state.recorder.stop()  # keeps a recording in progress as a WAV in tmp/
         server.should_exit = True
         thread.join(timeout=5)
+    if desktop.restart_requested:
+        lock.close()
+        log.info("Restarting")
+        subprocess.Popen(
+            [sys.executable, "-m", "daybook.app", *(argv if argv is not None else sys.argv[1:])],
+            env={**os.environ, "DAYBOOK_RESTARTING": "1"},
+            close_fds=True,
+        )
     return 0
 
 

@@ -117,6 +117,21 @@ function RecordCard({ autoRecord, onSaved }: { autoRecord: boolean; onSaved: () 
 
   const recording = !!rec?.recording;
 
+  // Notice a recording started with the shortcut or from the tray.
+  useEffect(() => {
+    if (recording || saving) return;
+    const id = window.setInterval(() => {
+      api
+        .get<RecorderStatus>("/api/recording")
+        .then((s) => s.recording && setRec(s))
+        .catch(() => {});
+    }, 1500);
+    return () => window.clearInterval(id);
+  }, [recording, saving]);
+
+  const savingRef = useRef(false);
+  savingRef.current = saving;
+
   useEffect(() => {
     if (!recording) return;
     const id = window.setInterval(async () => {
@@ -124,6 +139,8 @@ function RecordCard({ autoRecord, onSaved }: { autoRecord: boolean; onSaved: () 
         const s = await api.get<RecorderStatus>("/api/recording");
         setRec(s);
         setLevels((l) => [...l.slice(-59), s.level]);
+        // Stopped with the shortcut or from the tray: show the new entry.
+        if (!s.recording && !savingRef.current) onSaved();
       } catch {
         /* keep the last state */
       }

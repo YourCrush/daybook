@@ -15,6 +15,7 @@ from typing import Protocol
 
 import numpy as np
 
+from . import devices
 from .models import EMBEDDING_MODEL, MODELS, load_pretrained
 
 log = logging.getLogger(__name__)
@@ -56,12 +57,10 @@ class QwenEmbedder:
     def _load(self) -> None:
         if self._model is not None:
             return
-        import torch
         from transformers import AutoModel, AutoTokenizer
 
         t0 = time.monotonic()
-        self._device = "cuda" if torch.cuda.is_available() else "cpu"
-        dtype = torch.float16 if self._device == "cuda" else torch.float32
+        self._device, dtype = devices.pick("embedding")
         self._tokenizer = load_pretrained(self.ref, AutoTokenizer.from_pretrained, padding_side="left")
         self._model = load_pretrained(self.ref, AutoModel.from_pretrained, dtype=dtype)
         self._model.to(self._device).eval()
@@ -73,13 +72,7 @@ class QwenEmbedder:
                 return
             self._model = None
             self._tokenizer = None
-            try:
-                import torch
-
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-            except Exception:
-                pass
+            devices.free_memory(self._device)
             log.info("Unloaded %s", self.ref.repo)
 
     def _idle_unloader(self) -> None:

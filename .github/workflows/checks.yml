@@ -1,0 +1,112 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      speech:
+        description: "Also transcribe a spoken sample on a Mac with the real (Nano) speech model"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check src tests scripts
+      - name: Tests
+        run: uv run pytest -q
+      - name: The desktop pieces import on this system
+        run: >-
+          uv run python -c "import webview, sounddevice, keyring, av, PIL;
+          from daybook import app, desktop, devices, backup;
+          print('Speech model would run on:', devices.pick('speech'))"
+
+  installer:
+    name: Mac installer
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run install.sh (without the model download)
+        run: ./install.sh --skip-model
+      - name: The app bundle is complete
+        run: |
+          APP="$HOME/Applications/Daybook.app"
+          test -x "$APP/Contents/MacOS/Daybook"
+          test -f "$APP/Contents/Resources/daybook.icns"
+          plutil -lint "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$APP/Contents/Info.plist"
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Type check and build
+        run: npx tsc -b && npm run build
+
+  speech-on-mac:
+    name: Speech model on a Mac
+    if: github.event_name == 'workflow_dispatch' && inputs.speech
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Download the Nano speech model
+        run: uv run python -m daybook.app --download-model cohere-transcribe-2-nano
+      - name: Record a sample with the Mac's own voice
+        run: say -o sample.aiff "Daybook is a private voice journal. I walked to the farmers market this morning."
+      - name: Transcribe it
+        run: |
+          uv run python - <<'EOF'
+          from pathlib import Path
+          from daybook.audio import decode_mono_16k
+          from daybook.transcribe.cohere import CohereTranscriber
+
+          t = CohereTranscriber("cohere-transcribe-2-nano")
+          result = t.transcribe(decode_mono_16k(Path("sample.aiff")), "en")
+          print("Device:", t.status()["device"])
+          print("Transcript:", result.text)
+          print("Words with timings:", len(result.words))
+          text = result.text.lower()
+          assert "journal" in text and "market" in text, "The transcript doesn't match the sample"
+          EOF

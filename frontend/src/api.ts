@@ -201,6 +201,35 @@ export interface Settings {
   anthropic_base_url: string;
   followups: "off" | "on" | "long";
   rollups: { daily: boolean; weekly: boolean; monthly: boolean };
+  backup: { folder: string | null; every: "off" | "daily" | "weekly"; keep: number; include_audio: boolean };
+  hotkey: "off" | "ctrl+alt+d" | "ctrl+alt+r" | "ctrl+shift+space";
+  keep_running_in_tray: boolean;
+  speak_questions: boolean;
+}
+
+export interface DesktopStatus {
+  platform: string;
+  has_window: boolean;
+  tray: boolean;
+  hotkey: "ok" | "in_use" | "needs_permission" | "unavailable" | "off" | "starting";
+  hotkey_label?: string | null;
+  hotkey_choices?: { id: Settings["hotkey"]; label: string }[];
+  can_restart: boolean;
+}
+
+export interface BackupInfo {
+  name: string;
+  created: string;
+  bytes: number;
+}
+
+export interface BackupStatus {
+  settings: Settings["backup"];
+  last_at: string | null;
+  last_error: string | null;
+  backups: BackupInfo[];
+  pending_restore: { backup: string; staged_at: string } | null;
+  can_browse: boolean;
 }
 
 export interface Microphone {

@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel, Field
 
-from . import prompts
+from . import pricing, prompts
 from .db import Database, now_iso, to_json
 
 log = logging.getLogger(__name__)
@@ -76,6 +76,23 @@ def due_periods(now: datetime, kinds: set[str]) -> list[tuple[str, date, date]]:
         end = today.replace(day=1) - timedelta(days=1)
         out.append(("monthly", end.replace(day=1), end))
     return out
+
+
+def quick_periods(today: date) -> list[dict]:
+    """Ready-made periods for the Rollups screen. Finished weeks and months file as
+    weekly or monthly, so a scheduled one is never written for them again."""
+    monday = today - timedelta(days=today.weekday())
+    last_monday = monday - timedelta(days=7)
+    first = today.replace(day=1)
+    last_month_end = first - timedelta(days=1)
+    return [
+        {"key": "last_week", "label": "Last week", "kind": "weekly",
+         "start": last_monday, "end": last_monday + timedelta(days=6)},
+        {"key": "this_week", "label": "This week so far", "kind": "custom", "start": monday, "end": today},
+        {"key": "last_month", "label": "Last month", "kind": "monthly",
+         "start": last_month_end.replace(day=1), "end": last_month_end},
+        {"key": "this_month", "label": "This month so far", "kind": "custom", "start": first, "end": today},
+    ]
 
 
 # ---- the service -----------------------------------------------------------------
@@ -209,13 +226,26 @@ class RollupService:
                     conn.execute("UPDATE rollups SET deleted_at = ? WHERE id = ?", (now_iso(), replace_id))
         return self.get(new_id)
 
+    def estimate(self, kind: str, start: date, end: date) -> dict:
+        """What writing this rollup would involve: entry count and a rough cost range."""
+        end = min(end, date.today())
+        entries = self._entries(start.isoformat(), end.isoformat()) if end >= start else []
+        model = self.settings.get().models.rollups
+        out = {"entries": len(entries), "model": model, "title": period_title(kind, start, end),
+               "start": start.isoformat(), "end": end.isoformat(), "low_usd": None, "high_usd": None}
+        if entries:
+            chars = len(prompts.ROLLUP_SYSTEM) + len(self._prompt(kind, start, end, entries))
+            low, high = pricing.estimate_usd(model, input_tokens=chars // 3, output_tokens=(1500, 5000))
+            out["low_usd"], out["high_usd"] = low, high
+        return out
+
     def rewrite(self, rollup_id: int) -> dict:
         r = self.db.one("SELECT * FROM rollups WHERE id = ? AND deleted_at IS NULL", (rollup_id,))
         if r is None:
             raise RollupError("That rollup no longer exists.")
         return self.write(r["kind"], date.fromisoformat(r["start_date"]), date.fromisoformat(r["end_date"]), rollup_id)
 
-    def _ask_claude(self, kind: str, start: date, end: date, entries: list[dict]) -> RollupOut:
+    def _prompt(self, kind: str, start: date, end: date, entries: list[dict]) -> str:
         ids = [e["id"] for e in entries]
         marks = ",".join("?" * len(ids))
         topics = self.db.all(
@@ -244,11 +274,14 @@ class RollupService:
         lines.append(f"To-dos: {todos['new']} new, {todos['finished']} finished in this period.")
         if todos["still_open"]:
             lines.append("Still open: " + "; ".join(todos["still_open"]))
+        return "\n".join(lines)
+
+    def _ask_claude(self, kind: str, start: date, end: date, entries: list[dict]) -> RollupOut:
         return self.pipeline.llm.structured(
             task="rollup",
             model=self.settings.get().models.rollups,
             system=[{"type": "text", "text": prompts.ROLLUP_SYSTEM}],
-            user="\n".join(lines),
+            user=self._prompt(kind, start, end, entries),
             schema=RollupOut,
             effort="medium",
         )

@@ -11,6 +11,7 @@ import json
 import logging
 import secrets as pysecrets
 import shutil
+import sys
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -24,9 +25,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, credentials
+from . import backup as backup_mod
 from . import followups as followups_mod
 from . import learn as learn_mod
 from . import mood as mood_mod
+from . import rollups as rollups_mod
 from . import tidy as tidy_mod
 from . import todos as todos_mod
 from . import topics as topics_mod
@@ -59,6 +62,44 @@ class AppState:
     token: str
     port: int = 0
     rollups: RollupService | None = None
+    # The app window, tray and hotkey (app.py sets it; None in tests and --browser).
+    desktop: Any = None
+
+
+class RecordingProblem(Exception):
+    """Starting or stopping a recording failed; the message is for the user."""
+
+    def __init__(self, message: str, status: int = 409):
+        super().__init__(message)
+        self.status = status
+
+
+def start_recording(state: AppState) -> dict:
+    try:
+        state.recorder.start(state.settings.get().microphone)
+    except Exception as e:
+        state.recorder.last_error = f"Couldn't open the microphone: {e}"
+        raise RecordingProblem(state.recorder.last_error) from e
+    if state.desktop:
+        state.desktop.recording_changed(True)
+    return state.recorder.status()
+
+
+def stop_recording(state: AppState) -> str:
+    """Stop, save as an entry and queue it. Returns the entry id."""
+    rec = state.recorder.stop()
+    if rec is None:
+        raise RecordingProblem("Nothing is being recorded.")
+    if state.desktop:
+        state.desktop.recording_changed(False)
+    try:
+        entry_id = from_recording(
+            state.db, state.paths, rec.wav_path, rec.started_at, state.settings.get().audio_retention_days
+        )
+    except IngestError as e:
+        raise RecordingProblem(str(e), 422) from e
+    state.pipeline.enqueue(entry_id)
+    return entry_id
 
 
 # ---- request bodies -------------------------------------------------------
@@ -101,6 +142,8 @@ class SuggestionAnswer(BaseModel):
 class RollupIn(BaseModel):
     start: date
     end: date
+    # Quick periods file a finished week or month as weekly or monthly.
+    kind: Literal["weekly", "monthly", "custom"] = "custom"
 
 
 class TidyApply(BaseModel):
@@ -142,6 +185,11 @@ class AskIn(BaseModel):
 class ChatPatch(BaseModel):
     title: str | None = None
     pinned: bool | None = None
+
+
+class RestoreIn(BaseModel):
+    name: str
+    confirm: bool = False
 
 
 class VocabIn(BaseModel):
@@ -221,9 +269,12 @@ def create_app(state: AppState) -> FastAPI:
     @app.patch("/api/settings")
     def patch_settings(patch: dict[str, Any]) -> dict:
         try:
-            return state.settings.update(patch).model_dump()
+            updated = state.settings.update(patch).model_dump()
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
+        if state.desktop:
+            state.desktop.settings_changed()
+        return updated
 
     @app.put("/api/api-key")
     def set_key(body: ApiKeyIn) -> dict:
@@ -283,29 +334,22 @@ def create_app(state: AppState) -> FastAPI:
     @app.post("/api/recording/start")
     def recording_start() -> dict:
         try:
-            recorder.start(state.settings.get().microphone)
-        except Exception as e:
-            recorder.last_error = f"Couldn't open the microphone: {e}"
-            raise HTTPException(409, recorder.last_error) from e
-        return recorder.status()
+            return start_recording(state)
+        except RecordingProblem as e:
+            raise HTTPException(e.status, str(e)) from e
 
     @app.post("/api/recording/stop")
     def recording_stop() -> dict:
-        rec = recorder.stop()
-        if rec is None:
-            raise HTTPException(409, "Nothing is being recorded.")
         try:
-            entry_id = from_recording(
-                db, paths, rec.wav_path, rec.started_at, state.settings.get().audio_retention_days
-            )
-        except IngestError as e:
-            raise HTTPException(422, str(e)) from e
-        pipeline.enqueue(entry_id)
-        return {"entry_id": entry_id}
+            return {"entry_id": stop_recording(state)}
+        except RecordingProblem as e:
+            raise HTTPException(e.status, str(e)) from e
 
     @app.post("/api/recording/discard")
     def recording_discard() -> dict:
         recorder.cancel()
+        if state.desktop:
+            state.desktop.recording_changed(False)
         return recorder.status()
 
     # ---- entries ----------------------------------------------------------
@@ -595,13 +639,34 @@ def create_app(state: AppState) -> FastAPI:
     def rollups() -> list[dict]:
         return state.rollups.list()
 
+    @app.get("/api/rollups/periods")
+    def rollup_periods() -> list[dict]:
+        out = []
+        for p in rollups_mod.quick_periods(date.today()):
+            est = state.rollups.estimate(p["kind"], p["start"], p["end"])
+            # A finished week or month written already opens instead ("so far" ones can grow).
+            existing = p["kind"] != "custom" and db.one(
+                "SELECT id FROM rollups WHERE kind = ? AND start_date = ? AND end_date = ? AND deleted_at IS NULL"
+                " ORDER BY id DESC LIMIT 1",
+                (p["kind"], p["start"].isoformat(), est["end"]),
+            )
+            out.append({**p, "start": p["start"].isoformat(), "end": est["end"], "estimate": est,
+                        "existing_id": existing["id"] if existing else None})
+        return out
+
+    @app.get("/api/rollups/estimate")
+    def rollup_estimate(start: date, end: date, kind: Literal["weekly", "monthly", "custom"] = "custom") -> dict:
+        if end < start:
+            raise HTTPException(422, "The end date is before the start date.")
+        return state.rollups.estimate(kind, start, end)
+
     @app.get("/api/rollups/{rollup_id}")
     def rollup(rollup_id: int) -> dict:
         return _rollup_call(state.rollups.get, rollup_id)
 
     @app.post("/api/rollups")
     def write_rollup(body: RollupIn) -> dict:
-        return _rollup_call(state.rollups.write, "custom", body.start, body.end)
+        return _rollup_call(state.rollups.write, body.kind, body.start, body.end)
 
     @app.post("/api/rollups/{rollup_id}/rewrite")
     def rewrite_rollup(rollup_id: int) -> dict:
@@ -861,6 +926,73 @@ def create_app(state: AppState) -> FastAPI:
         with db.write() as conn:
             conn.execute("DELETE FROM vocabulary WHERE id = ?", (vocab_id,))
         return {"ok": True, "removed": row}
+
+    # ---- backup -----------------------------------------------------------
+
+    def _backup_folder() -> Path:
+        folder = state.settings.get().backup.folder
+        if not folder:
+            raise HTTPException(409, "Choose a backup folder first.")
+        return Path(folder)
+
+    @app.get("/api/backup")
+    def backup_status() -> dict:
+        out = backup_mod.status(db, state.settings)
+        out["pending_restore"] = backup_mod.pending_restore(paths)
+        out["can_browse"] = bool(state.desktop and state.desktop.has_window)
+        return out
+
+    @app.post("/api/backup/choose-folder")
+    def backup_choose_folder() -> dict:
+        if not (state.desktop and state.desktop.has_window):
+            raise HTTPException(409, "Type the folder's path instead.")
+        folder = state.desktop.choose_folder()
+        if folder:
+            state.settings.update({"backup": {"folder": folder}})
+        return {"folder": folder}
+
+    @app.post("/api/backup/run")
+    def backup_run() -> dict:
+        s = state.settings.get().backup
+        try:
+            return backup_mod.create(db, paths, _backup_folder(), s.include_audio, s.keep)
+        except backup_mod.BackupError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.post("/api/backup/restore")
+    def backup_restore(body: RestoreIn) -> dict:
+        if not body.confirm:
+            raise HTTPException(400, "Restoring needs confirmation.")
+        if not backup_mod.NAME_RE.match(body.name):
+            raise HTTPException(422, "That isn't one of Daybook's backups.")
+        target = _backup_folder() / body.name
+        if not target.is_file():
+            raise HTTPException(404, "That backup isn't in the folder any more.")
+        try:
+            manifest = backup_mod.stage_restore(paths, target)
+        except backup_mod.BackupError as e:
+            raise HTTPException(422, str(e)) from e
+        return {"manifest": manifest, "can_restart": bool(state.desktop and state.desktop.can_restart)}
+
+    @app.post("/api/backup/restore/cancel")
+    def backup_restore_cancel() -> dict:
+        backup_mod.cancel_restore(paths)
+        return {"ok": True}
+
+    # ---- the desktop: window, tray, hotkey ---------------------------------
+
+    @app.get("/api/desktop")
+    def desktop_status() -> dict:
+        if not state.desktop:
+            return {"platform": sys.platform, "has_window": False, "tray": False, "hotkey": "unavailable", "can_restart": False}
+        return state.desktop.status()
+
+    @app.post("/api/app/restart")
+    def app_restart() -> dict:
+        if not (state.desktop and state.desktop.can_restart):
+            raise HTTPException(409, "Close Daybook and open it again.")
+        state.desktop.restart()
+        return {"ok": True}
 
     # ---- usage ------------------------------------------------------------
 

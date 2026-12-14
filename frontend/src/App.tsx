@@ -62,7 +62,7 @@ export default function App() {
     <DialogProvider>
       <div className="flex min-h-screen">
         <div className="w-[232px] flex-none border-r border-line bg-sidebar">
-          <Sidebar active={active} status={status} />
+          <Sidebar active={active} status={status} onChange={refreshStatus} />
         </div>
         <main className="min-w-0 flex-1 px-12 pt-10 pb-16">
           <div className={`mx-auto flex flex-col gap-7 ${wide ? "max-w-[1280px]" : "max-w-[1120px]"}`}>{content}</div>

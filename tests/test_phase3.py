@@ -272,6 +272,41 @@ def test_scheduled_rollups(client, state, wav_file):
     assert len(state.fake_llm.calls) == calls
 
 
+def test_rollups_are_off_until_turned_on_and_show_a_cost_first(client, state, wav_file):
+    from datetime import date, datetime
+
+    from daybook.config import Settings
+    from daybook.rollups import quick_periods
+
+    # Nothing is scheduled by default: every rollup is a billed request.
+    assert Settings().rollups.model_dump() == {"daily": False, "weekly": False, "monthly": False}
+    entry_id = filed_entry(client, state, wav_file)
+    day = state.db.one("SELECT local_date FROM entries WHERE id = ?", (entry_id,))["local_date"]
+    calls = len(state.fake_llm.calls)
+    assert state.rollups.run_due(datetime.fromisoformat(f"{day}T23:00:00")) == []
+    assert len(state.fake_llm.calls) == calls
+
+    # Quick periods: finished weeks and months file as weekly or monthly.
+    p = {x["key"]: x for x in quick_periods(date(2026, 12, 16))}  # a Wednesday
+    assert (p["last_week"]["kind"], p["last_week"]["start"], p["last_week"]["end"]) == ("weekly", date(2026, 12, 7), date(2026, 12, 13))
+    assert (p["this_week"]["start"], p["this_week"]["end"]) == (date(2026, 12, 14), date(2026, 12, 16))
+    assert (p["last_month"]["kind"], p["last_month"]["start"], p["last_month"]["end"]) == ("monthly", date(2026, 11, 1), date(2026, 11, 30))
+    assert p["this_month"]["start"] == date(2026, 12, 1)
+
+    # The estimate counts entries and prices the request without calling Claude.
+    est = client.get(f"/api/rollups/estimate?start={day}&end={day}").json()
+    assert est["entries"] == 1 and 0 < est["low_usd"] < est["high_usd"] < 1
+    assert client.get("/api/rollups/estimate?start=2020-01-01&end=2020-01-07").json()["entries"] == 0
+    periods = client.get("/api/rollups/periods").json()
+    assert [x["key"] for x in periods] == ["last_week", "this_week", "last_month", "this_month"]
+    assert len(state.fake_llm.calls) == calls
+
+    # Writing a finished week files it as weekly, so the schedule won't write it again.
+    state.fake_llm.responses["rollup"] = [rollup_out()]
+    r = client.post("/api/rollups", json={"kind": "weekly", "start": day, "end": day}).json()
+    assert r["kind"] == "weekly"
+
+
 # ---- tidy up --------------------------------------------------------------------------
 
 

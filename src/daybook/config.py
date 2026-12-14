@@ -1,7 +1,7 @@
 """Where Daybook keeps its data, and the user's settings.
 
 Settings live in ``<data folder>/settings.json``. The Claude API key is not a
-setting: it is kept in Windows Credential Manager (see ``secrets.py``).
+setting: it is kept in the system's credential store (see ``credentials.py``).
 """
 
 from __future__ import annotations
@@ -38,9 +38,21 @@ class ModelSettings(BaseModel):
 
 
 class RollupSchedule(BaseModel):
+    # All off by default: a rollup is a billed Claude request, so nothing is
+    # written on a schedule until you turn it on. You can always write one by hand.
     daily: bool = False  # written at 9 PM
-    weekly: bool = True  # Sunday at 8 PM, for Monday to Sunday
-    monthly: bool = True  # on the 1st, for the month before
+    weekly: bool = False  # Sunday at 8 PM, for Monday to Sunday
+    monthly: bool = False  # on the 1st, for the month before
+
+
+class BackupSettings(BaseModel):
+    folder: str | None = None
+    every: Literal["off", "daily", "weekly"] = "off"
+    # 0 keeps every backup. Otherwise the oldest Daybook backups in the folder
+    # beyond this many are removed after each new one.
+    keep: int = Field(default=0, ge=0, le=365)
+    include_audio: bool = True
+
 
 
 class Settings(BaseModel):
@@ -63,6 +75,14 @@ class Settings(BaseModel):
     # entries at least LONG_ENTRY_MINUTES long.
     followups: Literal["off", "on", "long"] = "on"
     rollups: RollupSchedule = RollupSchedule()
+    backup: BackupSettings = BackupSettings()
+    # Start and stop recording from anywhere (Ctrl+Option+D on a Mac).
+    hotkey: Literal["off", "ctrl+alt+d", "ctrl+alt+r", "ctrl+shift+space"] = "ctrl+alt+d"
+    # Closing the window keeps Daybook running in the tray (Windows), so the
+    # hotkey and scheduled jobs keep working. Quit from the tray menu.
+    keep_running_in_tray: bool = True
+    # Read follow-up questions aloud with the computer's built-in voice.
+    speak_questions: bool = True
     # The Claude API endpoint. Set explicitly so an inherited environment
     # variable can never silently redirect Daybook's requests elsewhere.
     anthropic_base_url: str = "https://api.anthropic.com"

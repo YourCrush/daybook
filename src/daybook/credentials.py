@@ -1,4 +1,5 @@
-"""The Claude API key, stored in Windows Credential Manager via ``keyring``."""
+"""The Claude API key, kept by ``keyring`` in the system's credential store
+(Credential Manager on Windows, Keychain on macOS)."""
 
 from __future__ import annotations
 

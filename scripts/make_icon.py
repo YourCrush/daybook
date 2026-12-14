@@ -1,7 +1,8 @@
 """Draw Daybook's app icon: the sidebar's four sound-wave bars, white on a cobalt tile.
 
-Writes frontend/public/daybook.ico (window, taskbar, desktop shortcut) and
-frontend/public/favicon.png. Needs only numpy. Run: python scripts/make_icon.py
+Writes frontend/public/daybook.ico (window, taskbar, desktop shortcut),
+frontend/public/favicon.png (browser tab, tray) and frontend/public/daybook-mac.png
+(the Mac app icon). Needs only numpy. Run: python scripts/make_icon.py
 """
 
 import struct
@@ -81,12 +82,23 @@ def ico_bytes(images: list[tuple[int, bytes]]) -> bytes:
     return header + entries + blobs
 
 
+def mac_icon(size: int = 1024) -> np.ndarray:
+    """macOS app icons sit on a transparent canvas with a margin around the tile."""
+    inner = round(size * 824 / 1024)
+    canvas = np.zeros((size, size, 4), dtype=np.uint8)
+    pad = (size - inner) // 2
+    canvas[pad : pad + inner, pad : pad + inner] = render(inner, ss=4)
+    return canvas
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     images = [(s, png_bytes(render(s))) for s in SIZES]
     (OUT / "daybook.ico").write_bytes(ico_bytes(images))
     (OUT / "favicon.png").write_bytes(png_bytes(render(64)))
-    print(f"Wrote {OUT / 'daybook.ico'} and favicon.png")
+    # install.sh turns this into the Mac app icon (daybook.icns) with sips and iconutil.
+    (OUT / "daybook-mac.png").write_bytes(png_bytes(mac_icon()))
+    print(f"Wrote {OUT / 'daybook.ico'}, favicon.png and daybook-mac.png")
 
 
 if __name__ == "__main__":

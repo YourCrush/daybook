@@ -1,19 +1,24 @@
 # Daybook
 
-A private voice journal for Windows. You talk about your day. Daybook transcribes the recording on your own GPU, then uses Claude to fix names, summarize it, pick out to-dos and mood, and file it under topics that grow as you use it. Later you can search it, ask questions about it, and read weekly and monthly rollups.
+[![Checks](https://github.com/YourCrush/daybook/actions/workflows/checks.yml/badge.svg)](https://github.com/YourCrush/daybook/actions/workflows/checks.yml)
+
+A private voice journal for Windows and macOS. You talk about your day. Daybook transcribes the recording on your own computer, then uses Claude to fix names, summarize it, pick out to-dos and mood, and file it under topics that grow as you use it. Later you can search it, ask questions about it, and ask for weekly and monthly rollups.
 
 ![The Today screen: a record button, a follow-up question, today's entries and open to-dos](docs/screenshots/today.png)
 
-- **Talk, don't type.** Press record, or drop in a voice memo from your phone.
+- **Talk, don't type.** Press record, press **Ctrl+Alt+D** from any app, or drop in a voice memo from your phone.
 - **Audio stays on your computer.** Transcription runs locally. Only the transcript text goes to Claude.
 - **Organizes itself.** Topics, people, places and projects are created and linked as they come up, and you can reorganize them.
 - **Nothing is deleted behind your back.** The only automatic deletion is audio after 60 days (you can change this). Transcripts and notes are kept until you delete them, and deleting goes through Trash first.
+- **No surprise bills.** Rollups are only written when you ask (or when you turn on a schedule), and Daybook shows what one will cost first.
 
 All screenshots in this README use a made-up demo journal ([how they're made](#demo-data-and-screenshots)).
 
 ## Contents
 
 - [Setup](#setup)
+  - [Windows](#windows)
+  - [Mac](#mac)
 - [Using Daybook](#using-daybook)
   - [Record or upload](#record-or-upload)
   - [What happens to a recording](#what-happens-to-a-recording)
@@ -27,6 +32,8 @@ All screenshots in this README use a made-up demo journal ([how they're made](#d
   - [Mood](#mood)
   - [Rollups](#rollups)
   - [Trash](#trash)
+  - [Backup and restore](#backup-and-restore)
+  - [Shortcut and tray](#shortcut-and-tray)
   - [Settings](#settings)
 - [Your data and privacy](#your-data-and-privacy)
 - [What it costs](#what-it-costs)
@@ -35,11 +42,14 @@ All screenshots in this README use a made-up demo journal ([how they're made](#d
 
 ## Setup
 
+Everyone needs a Claude API key from [console.anthropic.com](https://console.anthropic.com) (under **API Keys**). Use is billed to that account.
+
+### Windows
+
 You need:
 
 - Windows 10 or 11.
 - An NVIDIA GPU with about 5 GB of free memory. Without one it still works on the CPU, just slowly.
-- A Claude API key from [console.anthropic.com](https://console.anthropic.com) (under **API Keys**). Use is billed to that account.
 
 Then:
 
@@ -62,6 +72,28 @@ Install options:
 | `-Model cohere-transcribe-2-nano` | Uses the smaller, faster model (slightly less accurate) |
 
 **Updating:** get the latest version of this folder (`git pull`), then run `install.ps1` again. Your journal lives elsewhere (see [Your data and privacy](#your-data-and-privacy)), so updating never touches it. After an update, Daybook upgrades its database the first time it starts.
+
+### Mac
+
+You need a Mac with Apple silicon (M1 or later) and macOS 13 or later, with about 6 GB of free disk space. An Intel Mac works too, but transcription runs on the CPU and is slow; the Nano model helps.
+
+1. Download or clone this folder.
+2. In Terminal, in this folder, run:
+
+   ```bash
+   ./install.sh
+   ```
+
+   This installs [uv](https://docs.astral.sh/uv/) if needed, creates a private Python environment in `.venv`, downloads the models (about 5.5 GB) and adds **Daybook** to `~/Applications`. It doesn't need admin rights or change system Python. Options: `--model cohere-transcribe-2-nano` for the smaller model, `--skip-model` to download it on the first recording, `--no-app` to skip the app.
+3. Open Daybook from `~/Applications` (or Spotlight). The first time you record, macOS asks to let Daybook use the microphone; choose **Allow**.
+4. In **Settings**, paste your Claude API key and press **Test**. The key is stored in your Keychain.
+5. For the [shortcut](#shortcut-and-tray) to work from other apps, allow Daybook in **System Settings → Privacy & Security → Accessibility**. Settings in Daybook tells you if it's needed.
+
+Transcription uses the Mac's GPU. If a part of the speech model doesn't run there, Daybook falls back to the CPU for that recording on its own. To always use the CPU, set `DAYBOOK_DEVICE=cpu`.
+
+> Mac support is checked automatically on GitHub's Mac machines (tests, the installer, and a transcription run) but hasn't been used day to day yet. If something's off, the `logs` folder in `~/Daybook` has details; please open an issue.
+
+To update, `git pull` and run `./install.sh` again.
 
 ## Using Daybook
 
@@ -112,7 +144,7 @@ After an entry is filed, Daybook sometimes asks up to three short questions abou
 
 ![Answering a follow-up question, by voice or by typing](docs/screenshots/followup.png)
 
-Answer out loud with the microphone button, or type. **Show that part** plays the moment in the recording the question is about. **Skip this question** moves on; **That's all for now** stops for this entry. Your answers are added to the entry, and the entry is filed again with them. You can turn questions off, or only ask them after longer entries, in [Settings](#settings).
+Daybook reads each question aloud as it appears, using your computer's built-in voice; press the speaker button next to a question to hear it again, or turn this off in Settings. Answer out loud with the microphone button, or type. **Show that part** plays the moment in the recording the question is about. **Skip this question** moves on; **That's all for now** stops for this entry. Your answers are added to the entry, and the entry is filed again with them. You can turn questions off, or only ask them after longer entries, in [Settings](#settings).
 
 ### Topics
 
@@ -197,11 +229,19 @@ Each dot is an entry, colored from low to high; hover over it to see which one, 
 
 ### Rollups
 
-**Rollups** are summaries of a week or a month, written for you. By default a weekly one arrives Sunday at 8 PM, and a monthly one on the 1st. You can also turn on daily ones, or press **Write one for any dates**.
+**Rollups** are summaries of a week or a month. Each one is a Claude request billed to your key, so Daybook only writes them when you ask:
 
-![A weekly rollup: the week in short, by topic, mood by day, and to-dos](docs/screenshots/rollups.png)
+- **Write a rollup** offers last week, this week so far, last month and this month so far, each with how many entries it covers and roughly what it will cost. A period that already has a rollup says **Written** and opens it. **Pick dates…** covers any range.
+- Before anything is sent, Daybook asks you to confirm, with the entry count and the cost estimate.
+- **Write automatically** turns on a schedule if you want one: weekly (Sunday at 8 PM), monthly (on the 1st), daily (9 PM). All three are off until you tick them. A scheduled rollup is skipped when there are no entries in the period.
 
-Each rollup has the period in short, a note per topic, mood by day (or by week, in a monthly one), to-dos started and finished, and threads to carry forward. **Ask about this week** opens a chat about that period. **Rewrite** writes it again, for example after you've edited entries; the earlier version goes to Trash.
+![A weekly rollup, with the quick periods, their costs and the schedule on the left](docs/screenshots/rollups.png)
+
+![Confirming a rollup: one entry, about 3¢ to 10¢](docs/screenshots/rollup-confirm.png)
+
+The estimate is a range, because it depends on how long Claude's write-up turns out. It uses the model chosen for rollups in **Settings → Claude models**.
+
+Each rollup has the period in short, a note per topic, mood by day (or by week, in a monthly one), to-dos started and finished, and threads to carry forward. **Ask about this week** opens a chat about that period. **Rewrite** writes it again, for example after you've edited entries; it shows the cost first, and the earlier version goes to Trash.
 
 ### Trash
 
@@ -211,25 +251,47 @@ Deleting an entry, chat, to-do or rollup moves it to **Trash** (at the bottom of
 
 **Restore** puts something back as it was. **Delete for good** and **Empty Trash…** are the only ways to permanently delete your content. Both ask first, name exactly what will be deleted, and say it can't be undone. Deleting an entry for good also deletes its transcript, audio, to-dos and follow-up answers.
 
+### Backup and restore
+
+Backups are off until you choose a folder in **Settings → Backup**, such as an external drive, a NAS or a cloud-synced folder.
+
+![Backup settings: a folder, every week, keep the newest 10, include recordings, and one backup with Restore](docs/screenshots/backup.png)
+
+- **Back up now** saves your whole journal as one zip file named like `Daybook backup 2026-12-14 1428.zip`: the database, your notes, settings and, if you like, recordings. Your API key isn't included.
+- **Back up automatically** every day or every week, while Daybook is open.
+- **Keep** every backup (the default), or only the newest few. Only Daybook's own backup files are ever removed from the folder.
+- The backup is made from a consistent snapshot, so it's safe to back up while Daybook is working.
+
+**Restore…** on a backup asks first, then restarts Daybook to put it back. Your current journal isn't deleted: it's moved to a folder named `before restore` plus the date, inside your data folder, so you can go back to it. Daybook won't restore a file that isn't one of its backups, or one made by a newer version.
+
+There's no sync between computers: keep one journal per computer, or move it by restoring a backup on the other one.
+
+### Shortcut and tray
+
+**Ctrl+Alt+D** (on a Mac, **Ctrl+Option+D**) starts a recording from any app, even with Daybook minimized, and pressing it again stops and saves it. You'll hear a short sound each time, and while it records the tray icon turns red and the sidebar shows a **Stop and save** button. Choose a different shortcut, or turn it off, in **Settings → Recording**. If another program already uses the one you pick, Settings says so.
+
+On Windows, closing the window keeps Daybook running in the notification area by the clock, so the shortcut still works. Right-click the icon for **Open Daybook**, **Start recording** and **Quit Daybook**. To have closing the window quit Daybook instead, change **When you close the window** in Settings.
+
 ### Settings
 
-![Settings: Claude API key, microphone and transcription](docs/screenshots/settings.png)
+![Settings: Claude API key, microphone, shortcut and what closing the window does](docs/screenshots/settings.png)
 
 | Section | What you can set |
 |---|---|
 | **Claude API key** | Paste, test, replace or remove your key. |
-| **Recording** | Which microphone to use. |
+| **Recording** | Which microphone to use, the recording shortcut, and whether closing the window keeps Daybook in the tray. |
 | **Transcription** | The speech model (standard or the lighter Nano), the language, and how long the model stays loaded on the GPU when idle. |
 | **Topics** | How readily Daybook creates new topics instead of reusing existing ones. |
-| **Follow-up questions** | Ask them, only for longer entries, or never. |
-| **Rollups** | Which rollups are written automatically: daily, weekly, monthly. |
+| **Follow-up questions** | Ask them, only for longer entries, or never; and whether to read them aloud. |
+| **Rollups** | Points to the Rollups page, where you write them and choose a schedule. |
 | **Claude models** | Which Claude model does each job (fixing names, understanding, topics, chat, rollups and tidy-up), and what you've used so far. |
 | **Storage** | Open the data folder, open Trash, and choose how long audio is kept (14 days to a year). |
+| **Backup** | Backup folder, schedule, how many to keep, whether to include audio, and restoring. See [Backup and restore](#backup-and-restore). |
 | **Vocabulary** | Names and terms that tend to be misheard, with what they sound like. People, places and projects from your topics are included automatically. |
 
 ## Your data and privacy
 
-Everything is in `%USERPROFILE%\Daybook`, outside this folder:
+Everything is in a `Daybook` folder in your home folder (`%USERPROFILE%\Daybook` on Windows, `~/Daybook` on a Mac), outside this folder:
 
 | In the folder | What's in it |
 |---|---|
@@ -242,6 +304,7 @@ Everything is in `%USERPROFILE%\Daybook`, outside this folder:
 - **What goes to Claude:** transcript text, your follow-up answers, and the topic and to-do lists needed to file an entry. Chat questions, and the entries Chat reads to answer them. Audio never leaves your computer.
 - **What stays local:** audio, transcription, and the search model that finds entries by meaning.
 - **Deletion:** audio expires as above. Nothing else is ever deleted unless you delete it, and deleting always goes through [Trash](#trash) first.
+- **Backups** go only where you point them. If that's a cloud-synced folder, the backup (and so your journal) is stored with that service too.
 - Daybook only listens on your own computer (127.0.0.1), with a new access token each time it starts.
 
 To keep the journal somewhere else, set the `DAYBOOK_DATA_DIR` environment variable to another folder.
@@ -252,7 +315,7 @@ Daybook itself is free. Claude use is billed to your API key's account:
 
 - Each entry takes a few calls (fixing names, understanding and filing), plus one more if you answer follow-up questions.
 - Chat costs depend on how much it reads to answer.
-- Rollups are written weekly and monthly by default, and only when there are entries in the period.
+- A rollup is one request, usually a few cents; Daybook shows the estimate before writing one. None are written unless you ask or turn on a schedule.
 
 **Settings → Claude models** shows what you've used, by task. To spend less, choose a smaller model for some jobs there.
 
@@ -261,6 +324,8 @@ Daybook itself is free. Claude use is billed to your API key's account:
 - **Entries say they're waiting for a key.** Add your key in Settings. Waiting entries finish on their own afterwards.
 - **Transcription is slow.** Without an NVIDIA GPU it runs on the CPU. The Nano model (**Settings → Transcription**) is faster.
 - **The wrong microphone is used.** Pick one in **Settings → Recording**.
+- **The shortcut doesn't work.** **Settings → Recording** shows why: another program may already use it (pick another), or on a Mac Daybook needs Accessibility permission. The shortcut only works in the Daybook window, not when you open Daybook in a browser.
+- **I closed Daybook but it's still running.** On Windows it stays in the tray so the shortcut works; right-click the icon and choose **Quit Daybook**, or change **When you close the window** in Settings.
 - **A name keeps coming out wrong.** Add it under **Settings → Vocabulary** with what it sounds like, or fix it once in an entry and accept the offer to remember it.
 - **Something else went wrong.** The `logs` folder in your data folder has details. An entry that failed shows what went wrong and a **Retry** button.
 
@@ -269,7 +334,7 @@ Daybook itself is free. Claude use is billed to your API key's account:
 ```powershell
 uv sync                              # Python environment, including test tools
 uv run pytest                        # backend tests
-uv run ruff check src tests          # lint
+uv run ruff check src tests scripts  # lint
 uv run daybook --browser --port 8765 # run the backend, open the printed URL in a browser
 ```
 
@@ -284,9 +349,11 @@ npm run build   # writes the production UI into src/daybook/web (committed, so u
 
 When you run the dev UI, start the backend with `$env:DAYBOOK_DEV_TOKEN = 'dev'` and open `http://localhost:5173/#token=dev`. Set `DAYBOOK_DATA_DIR` to a scratch folder so testing doesn't touch your real journal.
 
+GitHub runs the same tests and lint on Windows and macOS for every push, builds the UI, and runs `install.sh` on a Mac ([Checks](.github/workflows/checks.yml)). To also transcribe a sample on a Mac, run the workflow by hand from the Actions tab with **speech** ticked.
+
 ### Demo data and screenshots
 
-`scripts/demo_data.py` fills an empty folder with a made-up journal: 20 entries over seven weeks, with topics, to-dos, follow-up questions, a chat, rollups, tidy-up suggestions and something in Trash. Its settings point Claude at an address that doesn't answer, so the demo never calls the API.
+`scripts/demo_data.py` fills an empty folder with a made-up journal: 20 entries over seven weeks, with topics, to-dos, follow-up questions, a chat, rollups, tidy-up suggestions, something in Trash, and one backup in a folder next to it. Its settings point Claude at an address that doesn't answer, so the demo never calls the API.
 
 ```powershell
 uv run python scripts/demo_data.py C:\Temp\daybook-demo
@@ -294,7 +361,7 @@ $env:DAYBOOK_DATA_DIR = 'C:\Temp\daybook-demo'; $env:DAYBOOK_DEV_TOKEN = 'dev'
 uv run daybook --browser --port 8766
 ```
 
-With that running, `scripts/screenshots.mjs` captures the README screenshots with headless Chrome or Edge (Node 22 or later, no packages). It replaces the API key hint and the data folder path in what the page shows. It also simulates the recording screen, so the microphone is never used.
+With that running, `scripts/screenshots.mjs` captures the README screenshots with headless Chrome or Edge (Node 22 or later, no packages). It replaces the API key hint, the data folder and the backup folder in what the page shows. It also simulates the recording screen, so the microphone is never used, and keeps the page from reading questions aloud.
 
 ```powershell
 node scripts/screenshots.mjs http://127.0.0.1:8766 dev docs/screenshots
@@ -305,19 +372,24 @@ node scripts/screenshots.mjs http://127.0.0.1:8766 dev docs/screenshots
 | Path | Purpose |
 |---|---|
 | `src/daybook/app.py` | Entry point: starts the local server, background jobs and the app window |
+| `src/daybook/desktop.py` | Recording shortcut, tray icon and closing to the tray |
 | `src/daybook/api.py` | HTTP API (127.0.0.1 only, per-launch token) |
 | `src/daybook/pipeline.py` | Background queue: transcribe, correct, understand, file |
 | `src/daybook/transcribe/` | Cohere Transcribe 2 on the GPU, plus a fake engine for tests |
+| `src/daybook/devices.py` | Picks the NVIDIA GPU, the Mac's GPU or the CPU |
 | `src/daybook/processing.py` | Claude calls for an entry, vocabulary fixes, topic filing |
 | `src/daybook/prompts.py` | Every prompt sent to Claude |
 | `src/daybook/topics.py`, `tidy.py` | Topic index, graph, and tidy-up with undo |
 | `src/daybook/search.py`, `embeddings.py` | Keyword and by-meaning search |
 | `src/daybook/chat.py` | Chat: Claude with tools that read your journal |
 | `src/daybook/todos.py`, `followups.py`, `learn.py` | To-dos, follow-up questions, learning vocabulary from edits |
-| `src/daybook/mood.py`, `rollups.py` | Mood overview, and scheduled rollups |
+| `src/daybook/mood.py`, `rollups.py`, `pricing.py` | Mood overview, rollups, and cost estimates |
+| `src/daybook/backup.py` | Backups, and restoring one at the next start |
 | `src/daybook/trash.py`, `retention.py` | Trash, and the audio retention job |
 | `src/daybook/mirror.py` | Markdown copy in `notes\` |
 | `src/daybook/db.py` | SQLite schema and migrations |
 | `frontend/src/pages/` | One file per screen |
 | `scripts/` | Demo data, screenshots, icon |
+| `install.ps1`, `install.sh` | Installers for Windows and macOS |
+| `.github/workflows/checks.yml` | Tests on Windows and macOS, the Mac installer, the UI build |
 | `docs/DESIGN.md` | The design, the reasons behind it, and the build phases |

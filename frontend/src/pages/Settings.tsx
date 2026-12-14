@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type Microphone, type Settings, type Status, type VocabWord } from "../api";
+import { api, ApiError, type BackupStatus, type DesktopStatus, type Microphone, type Settings, type Status, type VocabWord } from "../api";
 import { useDialogs } from "../components/Confirm";
 import { Button, Panel } from "../components/ui";
+import { clock, longDate } from "../format";
 
 const MODELS = [
   { id: "claude-opus-5-5", label: "Claude Opus 5.5 (best quality)" },
@@ -30,11 +31,14 @@ const LANGUAGES: [string, string][] = [
 export default function SettingsPage({ status, onChange }: { status: Status | null; onChange: () => void }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [mics, setMics] = useState<Microphone[]>([]);
+  const [desktop, setDesktop] = useState<DesktopStatus | null>(null);
   const { toast } = useDialogs();
 
+  const loadDesktop = () => api.get<DesktopStatus>("/api/desktop").then(setDesktop);
   useEffect(() => {
     api.get<Settings>("/api/settings").then(setSettings);
     api.get<Microphone[]>("/api/microphones").then(setMics);
+    loadDesktop();
   }, []);
 
   const update = async (patch: Partial<Settings> | Record<string, unknown>, message = "Saved.") => {
@@ -73,6 +77,40 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
             )}
           </select>
         </Row>
+        {desktop && desktop.platform !== "linux" && (
+          <Row label="Shortcut" hint="Starts and stops a recording from any app, even with Daybook minimized.">
+            <div className="flex flex-col gap-2">
+              <select
+                className={select}
+                value={settings.hotkey}
+                onChange={async (e) => {
+                  await update({ hotkey: e.target.value as Settings["hotkey"] });
+                  loadDesktop();
+                }}
+              >
+                {(desktop.hotkey_choices ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+                <option value="off">Off</option>
+              </select>
+              <HotkeyNote d={desktop} />
+            </div>
+          </Row>
+        )}
+        {desktop?.platform === "win32" && desktop.has_window && (
+          <Row label="When you close the window" hint="Daybook's icon sits in the notification area by the clock.">
+            <select
+              className={select}
+              value={settings.keep_running_in_tray ? "tray" : "quit"}
+              onChange={(e) => update({ keep_running_in_tray: e.target.value === "tray" })}
+            >
+              <option value="tray">Keep running in the tray, so the shortcut still works</option>
+              <option value="quit">Quit Daybook</option>
+            </select>
+          </Row>
+        )}
       </Section>
 
       <Section title="Transcription" description="Speech is transcribed on your own GPU. Audio never leaves this computer.">
@@ -143,11 +181,22 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
             <option value="off">Never</option>
           </select>
         </Row>
+        <Row label="Read them aloud" hint="Uses your computer's built-in voice. Nothing is sent anywhere.">
+          <label className="flex items-center gap-2.5 pt-2 text-[15px]">
+            <input
+              type="checkbox"
+              checked={settings.speak_questions}
+              onChange={(e) => update({ speak_questions: e.target.checked })}
+              className="h-[18px] w-[18px] accent-accent"
+            />
+            Read each question out loud when it comes up
+          </label>
+        </Row>
       </Section>
 
       <Section
         title="Rollups"
-        description="Write-ups of a day, week or month, made from your entries. Each one is a single Claude request, and only for periods that have entries."
+        description="Ticked ones are written for you, each as one Claude request, and only for periods with entries. You can also write one any time from the Rollups screen."
       >
         {(
           [
@@ -233,6 +282,7 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
           </span>
         </Row>
       </Section>
+      <BackupSection settings={settings} onSettings={setSettings} />
       <p className="m-0 text-[13px] text-muted">Daybook {status?.version}</p>
     </>
   );
@@ -266,6 +316,199 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   );
 }
 
+function HotkeyNote({ d }: { d: DesktopStatus }) {
+  const mac = d.platform === "darwin";
+  const text =
+    d.hotkey === "ok"
+      ? `Press ${d.hotkey_label} to start, and again to stop and save.${mac ? "" : " You'll hear a short sound each time."}`
+      : d.hotkey === "in_use"
+        ? `Another app is already using ${d.hotkey_label}. Pick a different shortcut.`
+        : d.hotkey === "needs_permission"
+          ? "macOS needs permission first: System Settings → Privacy & Security → Accessibility, then turn on Daybook and restart it."
+          : d.hotkey === "unavailable"
+            ? d.has_window
+              ? "The shortcut couldn't be set up on this computer."
+              : "The shortcut only works in the Daybook app window, not in a browser."
+            : null;
+  if (!text) return null;
+  const bad = d.hotkey === "in_use" || d.hotkey === "needs_permission";
+  return <p className={`m-0 text-[13px] leading-snug ${bad ? "text-danger" : "text-muted"}`}>{text}</p>;
+}
+
+function sizeText(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
+
+function BackupSection({ settings, onSettings }: { settings: Settings; onSettings: (s: Settings) => void }) {
+  const [info, setInfo] = useState<BackupStatus | null>(null);
+  const [folderText, setFolderText] = useState(settings.backup.folder ?? "");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const { confirm, toast } = useDialogs();
+  const b = settings.backup;
+
+  const load = () =>
+    api.get<BackupStatus>("/api/backup").then((x) => {
+      setInfo(x);
+      setFolderText(x.settings.folder ?? "");
+    });
+  useEffect(() => {
+    load();
+  }, []);
+
+  const save = async (patch: Partial<Settings["backup"]>, message = "Saved.") => {
+    setProblem(null);
+    try {
+      onSettings(await api.patch<Settings>("/api/settings", { backup: patch }));
+      toast(message);
+      load();
+    } catch (e) {
+      setProblem(e instanceof ApiError ? e.message : String(e));
+    }
+  };
+
+  const work = async (label: string, f: () => Promise<unknown>) => {
+    setBusy(label);
+    setProblem(null);
+    try {
+      await f();
+    } catch (e) {
+      setProblem(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(null);
+      load();
+    }
+  };
+
+  const restore = async (name: string, created: string) => {
+    const ok = await confirm({
+      title: `Restore the backup from ${longDate(created)}?`,
+      body: `Daybook restarts and replaces your journal with this backup. Anything recorded or changed since ${longDate(created)} at ${clock(created)} won't be in it. Your current journal isn't deleted: it's moved to a "before restore" folder inside your data folder, so you can go back.`,
+      confirmLabel: "Restore and restart",
+      danger: true,
+    });
+    if (!ok) return;
+    await work("Restoring", async () => {
+      const r = await api.post<{ can_restart: boolean }>("/api/backup/restore", { name, confirm: true });
+      if (r.can_restart) {
+        toast("Restarting Daybook to restore the backup…");
+        await api.post("/api/app/restart");
+      }
+    });
+  };
+
+  return (
+    <Section
+      title="Backup"
+      description="A copy of your whole journal (entries, topics, notes, settings and, if you like, audio) saved as a zip file in a folder you choose, like an external drive or a synced folder. Your API key isn't included."
+    >
+      {problem && <p className="m-0 rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">{problem}</p>}
+      {info?.pending_restore && (
+        <p className="m-0 rounded-xl bg-accent-soft px-4 py-3 text-sm">
+          A restore is waiting. It finishes the next time Daybook starts.{" "}
+          <button
+            type="button"
+            className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-accent hover:underline"
+            onClick={() => work("Cancelling", () => api.post("/api/backup/restore/cancel"))}
+          >
+            Cancel the restore
+          </button>
+        </p>
+      )}
+      <Row label="Backup folder" hint="If it's a cloud-synced folder, your journal is stored with that service too.">
+        <form
+          className="flex flex-wrap items-center gap-2.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save({ folder: folderText.trim() || null });
+          }}
+        >
+          <input
+            className={`${input} min-w-[280px] flex-1`}
+            value={folderText}
+            placeholder="A folder on an external drive, a NAS or a synced folder"
+            onChange={(e) => setFolderText(e.target.value)}
+            aria-label="Backup folder"
+          />
+          {folderText.trim() !== (b.folder ?? "") && <Button type="submit">Save</Button>}
+          {info?.can_browse && (
+            <Button
+              onClick={() =>
+                work("Choosing", async () => {
+                  const r = await api.post<{ folder: string | null }>("/api/backup/choose-folder");
+                  if (r.folder) {
+                    onSettings(await api.get<Settings>("/api/settings"));
+                    toast("Saved.");
+                  }
+                })
+              }
+            >
+              Choose…
+            </Button>
+          )}
+        </form>
+      </Row>
+      <Row label="Back up automatically">
+        <select className={select} value={b.every} onChange={(e) => save({ every: e.target.value as Settings["backup"]["every"] })} disabled={!b.folder}>
+          <option value="off">Only when I press Back up now</option>
+          <option value="daily">Every day</option>
+          <option value="weekly">Every week</option>
+        </select>
+      </Row>
+      <Row label="Keep" hint="Only Daybook's own backup files are ever removed.">
+        <select className={select} value={b.keep} onChange={(e) => save({ keep: Number(e.target.value) })}>
+          <option value={0}>Every backup</option>
+          {[3, 5, 10, 30].map((n) => (
+            <option key={n} value={n}>
+              The newest {n}, removing older ones
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label="Audio" hint="Audio makes backups much bigger, about 15 MB per hour recorded.">
+        <label className="flex items-center gap-2.5 pt-2 text-[15px]">
+          <input type="checkbox" checked={b.include_audio} onChange={(e) => save({ include_audio: e.target.checked })} className="h-[18px] w-[18px] accent-accent" />
+          Include recordings
+        </label>
+      </Row>
+      <Row label="Backups">
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="primary" disabled={!b.folder || !!busy} onClick={() => work("Backing up", () => api.post("/api/backup/run").then(() => toast("Backed up.")))}>
+              {busy === "Backing up" ? "Backing up…" : "Back up now"}
+            </Button>
+            <span className="text-[13px] text-muted">
+              {info?.last_at ? `Last backup ${longDate(info.last_at)} at ${clock(info.last_at)}.` : "No backups yet."}
+            </span>
+          </div>
+          {info?.last_error && <p className="m-0 text-[13px] text-danger">The last scheduled backup failed: {info.last_error}</p>}
+          {info && info.backups.length > 0 && (
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {info.backups.map((x) => (
+                <li key={x.name} className="flex flex-wrap items-center justify-between gap-3 rounded-lg px-2 py-1.5 hover:bg-hover">
+                  <span className="text-[15px]">
+                    {longDate(x.created)} at {clock(x.created)} <span className="text-[13px] text-muted">· {sizeText(x.bytes)}</span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => restore(x.name, x.created)}
+                    className="cursor-pointer border-0 bg-transparent p-0 text-sm font-semibold text-accent hover:underline disabled:opacity-60"
+                  >
+                    Restore…
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Row>
+    </Section>
+  );
+}
+
 function ApiKeySection({ status, onChange }: { status: Status | null; onChange: () => void }) {
   const [key, setKey] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -292,7 +535,7 @@ function ApiKeySection({ status, onChange }: { status: Status | null; onChange: 
   return (
     <Section
       title="Claude API key"
-      description="Daybook sends transcript text (never audio) to Claude to fix names, summarize and file entries. The key is stored in Windows Credential Manager."
+      description="Daybook sends transcript text (never audio) to Claude to fix names, summarize and file entries. The key is kept in your computer's secure credential store: Credential Manager on Windows, Keychain on a Mac."
     >
       <Row label="Key">
         {status?.api_key ? (

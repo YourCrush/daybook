@@ -14,6 +14,7 @@ import time
 
 import numpy as np
 
+from .. import devices
 from ..models import MODELS, load_pretrained
 from .base import Transcript, Word
 
@@ -32,6 +33,7 @@ class CohereTranscriber:
         self._model = None
         self._processor = None
         self._device: str | None = None
+        self._force_cpu = False
         self._last_used = 0.0
         self._loading = False
         self._watchdog = threading.Thread(target=self._idle_unloader, daemon=True)
@@ -48,8 +50,10 @@ class CohereTranscriber:
         self._loading = True
         try:
             t0 = time.monotonic()
-            self._device = "cuda" if torch.cuda.is_available() else "cpu"
-            dtype = torch.bfloat16 if self._device == "cuda" else torch.float32
+            if self._force_cpu:
+                self._device, dtype = "cpu", torch.float32
+            else:
+                self._device, dtype = devices.pick("speech")
             self._processor = load_pretrained(self.ref, AutoProcessor.from_pretrained)
             self._model = load_pretrained(self.ref, AutoModelForSpeechSeq2Seq.from_pretrained, dtype=dtype)
             self._model.to(self._device)
@@ -65,13 +69,7 @@ class CohereTranscriber:
             self._model = None
             self._processor = None
             gc.collect()
-            try:
-                import torch
-
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-            except ImportError:
-                pass
+            devices.free_memory(self._device)
             log.info("Unloaded %s", self.model_id)
 
     def _idle_unloader(self) -> None:
@@ -96,6 +94,19 @@ class CohereTranscriber:
     # ---- work ----------------------------------------------------------
 
     def transcribe(self, samples: np.ndarray, language: str | None) -> Transcript:
+        try:
+            return self._transcribe(samples, language)
+        except (RuntimeError, NotImplementedError, TypeError):
+            if self._device != "mps":
+                raise
+            # Apple's GPU backend still lacks some operations. Fall back to the
+            # CPU for the rest of this session rather than failing the entry.
+            log.exception("Transcription on Apple's GPU failed; switching to the CPU")
+            self.unload()
+            self._force_cpu = True
+            return self._transcribe(samples, language)
+
+    def _transcribe(self, samples: np.ndarray, language: str | None) -> Transcript:
         import torch
 
         if language not in SUPPORTED_LANGUAGES:

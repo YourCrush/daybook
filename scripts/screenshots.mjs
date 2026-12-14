@@ -46,9 +46,17 @@ const topics = await api("/api/topics");
 const topicId = (name) => topics.find((t) => t.name === name)?.id;
 
 const clickText = (text) => `(() => {
-  const el = [...document.querySelectorAll("button, a")].find((b) => b.textContent.trim() === ${JSON.stringify(text)});
+  const all = [...document.querySelectorAll("button, a")];
+  const el = all.find((b) => b.textContent.trim() === ${JSON.stringify(text)}) ?? all.find((b) => b.textContent.trim().startsWith(${JSON.stringify(text)}));
   if (!el) throw new Error("No button: " + ${JSON.stringify(text)});
   el.click();
+})()`;
+
+const scrollToHeading = (text) => `(() => {
+  const el = [...document.querySelectorAll("h2")].find((h) => h.textContent.trim() === ${JSON.stringify(text)});
+  if (!el) throw new Error("No heading: " + ${JSON.stringify(text)});
+  el.closest("section, div").scrollIntoView({ block: "start" });
+  window.scrollBy(0, -24);
 })()`;
 
 const shots = [
@@ -64,21 +72,26 @@ const shots = [
   { name: "todo-editor", hash: "#/todos", height: 800, then: clickText("Order the framed Lake Wren print") },
   { name: "mood", hash: "#/mood", height: 940 },
   { name: "rollups", hash: "#/rollups?id=1", height: 1000 },
+  { name: "rollup-confirm", hash: "#/rollups?id=1", height: 640, then: clickText("This week so far") },
   { name: "tidy", hash: "#/tidy", height: 720 },
   { name: "trash", hash: "#/trash", height: 560 },
   { name: "settings", hash: "#/settings", height: 1100 },
+  { name: "backup", hash: "#/settings", height: 820, then: scrollToHeading("Backup") },
 ];
 
 // ---- the page-side patch ------------------------------------------------------
 
 const patch = `(() => {
   const realFetch = window.fetch.bind(window);
+  if (window.speechSynthesis) window.speechSynthesis.speak = () => {};
   const scrub = (v) => {
     if (Array.isArray(v)) return v.map(scrub);
     if (v && typeof v === "object") {
       for (const k of Object.keys(v)) {
         if (k === "api_key" && v[k]) v[k] = "sk-ant-…demo";
         else if (k === "data_dir") v[k] = "C:\\\\Users\\\\you\\\\Daybook";
+        else if (k === "folder" && typeof v[k] === "string") v[k] = "E:\\\\Daybook backups";
+        else if (k === "pending_restore") v[k] = null;
         else v[k] = scrub(v[k]);
       }
     }
@@ -96,9 +109,19 @@ const patch = `(() => {
       }
       if (url.pathname.startsWith("/api/recording")) return json({ recording: true, elapsed_s: 94, level: 0.4, error: null });
     }
+    if (url.pathname === "/api/desktop") {
+      const label = (id) => ({ "ctrl+alt+d": "Ctrl+Alt+D", "ctrl+alt+r": "Ctrl+Alt+R", "ctrl+shift+space": "Ctrl+Shift+Space" })[id];
+      return json({
+        platform: "win32", has_window: true, tray: true, hotkey: "ok", hotkey_label: "Ctrl+Alt+D", can_restart: true,
+        hotkey_choices: ["ctrl+alt+d", "ctrl+alt+r", "ctrl+shift+space"].map((id) => ({ id, label: label(id) })),
+      });
+    }
     const res = await realFetch(input, init);
     if (!(res.headers.get("content-type") || "").includes("json")) return res;
     const data = scrub(await res.clone().json());
+    if (url.pathname === "/api/backup") data.can_browse = true;
+    // Never read follow-up questions aloud while taking screenshots.
+    if (url.pathname === "/api/settings") data.speak_questions = false;
     if (sessionStorage.getItem("mock") === "recording" && url.pathname === "/api/status")
       data.recorder = { recording: true, elapsed_s: 94, level: 0.4, error: null };
     return new Response(JSON.stringify(data), { status: res.status, headers: res.headers });
@@ -156,10 +179,9 @@ try {
     await send("Page.navigate", { url: `${base}/#token=${token}` });
     await sleep(800);
     await evaluate(`sessionStorage.setItem("mock", ${JSON.stringify(s.mock ?? "")})`);
-    if (s.mock) {
-      await send("Page.reload");
-      await sleep(800);
-    }
+    // Reload every time: changing only the hash keeps the page (and any open dialog).
+    await send("Page.reload");
+    await sleep(1000);
     await evaluate(`location.hash = ${JSON.stringify(s.hash)}`);
     await sleep(s.wait ?? 1800);
     if (s.then) {

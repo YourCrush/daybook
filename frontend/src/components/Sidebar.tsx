@@ -1,4 +1,4 @@
-import type { Status } from "../api";
+import { api, type Status } from "../api";
 
 const NAV = [
   { key: "today", label: "Today", href: "#/today" },
@@ -10,7 +10,17 @@ const NAV = [
   { key: "rollups", label: "Rollups", href: "#/rollups" },
 ];
 
-export function Sidebar({ active, status, todoCount }: { active: string; status: Status | null; todoCount?: number }) {
+export function Sidebar({
+  active,
+  status,
+  todoCount,
+  onChange,
+}: {
+  active: string;
+  status: Status | null;
+  todoCount?: number;
+  onChange?: () => void;
+}) {
   const t = status?.transcriber;
   let engineLine = "Transcription model not loaded yet";
   let dot = "#A9B4B7";
@@ -18,7 +28,7 @@ export function Sidebar({ active, status, todoCount }: { active: string; status:
     engineLine = "Loading the transcription model…";
     dot = "#2443C8";
   } else if (t?.loaded) {
-    engineLine = `${engineName(t.engine)} is loaded on your ${t.device === "cuda" ? "GPU" : "CPU"}`;
+    engineLine = `${engineName(t.engine)} is loaded on your ${t.device === "cuda" || t.device === "mps" ? "GPU" : "CPU"}`;
     dot = "#1E8A6E";
   } else if (t) {
     engineLine = `${engineName(t.engine)} loads when needed`;
@@ -35,13 +45,28 @@ export function Sidebar({ active, status, todoCount }: { active: string; status:
         </svg>
         <span className="font-serif text-[21px] font-semibold tracking-[-0.01em]">Daybook</span>
       </div>
-      <a
-        href="#/today?record"
-        className="flex h-11 items-center justify-center gap-2.5 rounded-full bg-accent text-[15px] font-semibold text-white no-underline hover:bg-accent-dark hover:text-white"
-      >
-        <span className="h-2.5 w-2.5 rounded-full bg-white" aria-hidden="true" />
-        New recording
-      </a>
+      {status?.recorder.recording && active !== "today" ? (
+        // A recording started with the shortcut or the tray shows up wherever you are.
+        <button
+          type="button"
+          onClick={async () => {
+            await api.post("/api/recording/stop").catch(() => undefined);
+            onChange?.();
+          }}
+          className="flex h-11 cursor-pointer items-center justify-center gap-2.5 rounded-full border-0 bg-danger text-[15px] font-semibold text-white hover:opacity-90"
+        >
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-white" aria-hidden="true" />
+          Recording {elapsed(status.recorder.elapsed_s)} · Stop and save
+        </button>
+      ) : (
+        <a
+          href="#/today?record"
+          className="flex h-11 items-center justify-center gap-2.5 rounded-full bg-accent text-[15px] font-semibold text-white no-underline hover:bg-accent-dark hover:text-white"
+        >
+          <span className="h-2.5 w-2.5 rounded-full bg-white" aria-hidden="true" />
+          New recording
+        </a>
+      )}
       <div className="flex flex-col gap-0.5">
         {NAV.map((item) => {
           const isActive = item.key === active;
@@ -94,4 +119,9 @@ export function engineName(engine: string): string {
     { "cohere-transcribe-2": "Transcribe 2", "cohere-transcribe-2-nano": "Transcribe 2 Nano", fake: "Test transcriber" }[engine] ??
     engine
   );
+}
+
+function elapsed(seconds: number): string {
+  const s = Math.floor(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
