@@ -270,9 +270,11 @@ There's no sync between computers: keep one journal per computer, or move it by 
 
 ### Shortcut and tray
 
-**Ctrl+Alt+D** (on a Mac, **Ctrl+Option+D**) starts a recording from any app, even with Daybook minimized, and pressing it again stops and saves it. You'll hear a short sound each time, and while it records the tray icon turns red and the sidebar shows a **Stop and save** button. Choose a different shortcut, or turn it off, in **Settings → Recording**. If another program already uses the one you pick, Settings says so.
+**Ctrl+Alt+D** (on a Mac, **Ctrl+Option+D**) starts a recording from any app while Daybook is open, even minimized, and pressing it again stops and saves it. You'll hear a short sound each time, and while it records the tray icon turns red and the sidebar shows a **Stop and save** button. Choose a different shortcut, or turn it off, in **Settings → Recording**. If another program already uses the one you pick, Settings says so.
 
-On Windows, closing the window keeps Daybook running in the notification area by the clock, so the shortcut still works. Right-click the icon for **Open Daybook**, **Start recording** and **Quit Daybook**. To have closing the window quit Daybook instead, change **When you close the window** in Settings.
+While Daybook is open on Windows, its icon sits in the tray (the notification area by the clock). Right-click it for **Open Daybook**, **Start recording** and **Quit Daybook**.
+
+Closing the window quits Daybook. If you'd rather keep it running so the shortcut and scheduled backups and rollups keep working, set **When you close the window** in **Settings → Recording** to **Keep running in the tray**. Then closing only hides the window: click the tray icon to bring it back, or right-click it and choose **Quit Daybook**.
 
 ### Settings
 
@@ -281,7 +283,7 @@ On Windows, closing the window keeps Daybook running in the notification area by
 | Section | What you can set |
 |---|---|
 | **Claude API key** | Paste, test, replace or remove your key. |
-| **Recording** | Which microphone to use, the recording shortcut, and whether closing the window keeps Daybook in the tray. |
+| **Recording** | Which microphone to use, the recording shortcut, and whether closing the window quits Daybook (the default) or keeps it in the tray. |
 | **Transcription** | The speech model (standard or the lighter Nano), the language, and how long the model stays loaded on the GPU when idle. |
 | **Topics** | How readily Daybook creates new topics instead of reusing existing ones. |
 | **Follow-up questions** | Ask them, only for longer entries, or never; and whether to read them aloud. |
@@ -337,7 +339,8 @@ Daybook itself is free. Claude use is billed to your API key's account:
 - **Transcription is slow.** Without an NVIDIA GPU it runs on the CPU. The Nano model (**Settings → Transcription**) is faster.
 - **The wrong microphone is used.** Pick one in **Settings → Recording**.
 - **The shortcut doesn't work.** **Settings → Recording** shows why: another program may already use it (pick another), or on a Mac Daybook needs Accessibility permission. The shortcut only works in the Daybook window, not when you open Daybook in a browser.
-- **I closed Daybook but it's still running.** On Windows it stays in the tray so the shortcut works; right-click the icon and choose **Quit Daybook**, or change **When you close the window** in Settings.
+- **I closed Daybook but it's still running.** **When you close the window** in Settings is set to **Keep running in the tray**. Right-click the tray icon and choose **Quit Daybook**, or set it back to **Quit Daybook**.
+- **The shortcut does nothing after I close the window.** Closing quits Daybook, so the shortcut stops too. To keep it working, choose **Keep running in the tray** under **When you close the window**.
 - **A name keeps coming out wrong.** Add it under **Settings → Vocabulary** with what it sounds like, or fix it once in an entry and accept the offer to remember it.
 - **Something else went wrong.** The `logs` folder in your data folder has details. An entry that failed shows what went wrong and a **Retry** button.
 
@@ -384,7 +387,7 @@ node scripts/screenshots.mjs http://127.0.0.1:8766 dev docs/screenshots
 | Path | Purpose |
 |---|---|
 | `src/daybook/app.py` | Entry point: starts the local server, background jobs and the app window |
-| `src/daybook/desktop.py` | Recording shortcut, tray icon and closing to the tray |
+| `src/daybook/desktop.py` | Recording shortcut, tray icon and the optional closing to the tray |
 | `src/daybook/api.py` | HTTP API (127.0.0.1 only, per-launch token) |
 | `src/daybook/pipeline.py` | Background queue: transcribe, correct, understand, file |
 | `src/daybook/transcribe/` | Cohere Transcribe 2 on the GPU, plus a fake engine for tests |

@@ -98,9 +98,11 @@ class Settings(BaseModel):
     backup: BackupSettings = BackupSettings()
     # Start and stop recording from anywhere (Ctrl+Option+D on a Mac).
     hotkey: Literal["off", "ctrl+alt+d", "ctrl+alt+r", "ctrl+shift+space"] = "ctrl+alt+d"
-    # Closing the window keeps Daybook running in the tray (Windows), so the
-    # hotkey and scheduled jobs keep working. Quit from the tray menu.
-    keep_running_in_tray: bool = True
+    # Closing the window quits Daybook. Turned on, closing hides it to the tray
+    # instead (Windows), so the shortcut and scheduled jobs keep working; quit
+    # from the tray menu. (Replaces keep_running_in_tray, which defaulted to on;
+    # the old key is ignored so everyone starts from quitting.)
+    close_to_tray: bool = False
     # Read follow-up questions aloud with the computer's built-in voice.
     speak_questions: bool = True
     # The Claude API endpoint. Set explicitly so an inherited environment

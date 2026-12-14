@@ -203,7 +203,7 @@ export interface Settings {
   rollups: { daily: boolean; weekly: boolean; monthly: boolean };
   backup: { folder: string | null; every: "off" | "daily" | "weekly"; keep: number; include_audio: boolean };
   hotkey: "off" | "ctrl+alt+d" | "ctrl+alt+r" | "ctrl+shift+space";
-  keep_running_in_tray: boolean;
+  close_to_tray: boolean;
   speak_questions: boolean;
 }
 

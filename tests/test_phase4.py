@@ -176,4 +176,32 @@ def test_new_settings_defaults():
 
     s = Settings()
     assert s.backup.every == "off" and s.backup.keep == 0 and s.backup.folder is None
-    assert s.hotkey == "ctrl+alt+d" and s.keep_running_in_tray and s.speak_questions
+    assert s.hotkey == "ctrl+alt+d" and not s.close_to_tray and s.speak_questions
+
+
+def test_closing_the_window_quits_unless_close_to_tray_is_on(state, tmp_path):
+    from daybook.config import SettingsStore
+    from daybook.desktop import Desktop
+
+    # A settings file from before the change, with the old "keep running in the
+    # tray" turned on, now quits like everyone else's.
+    old = tmp_path / "settings.json"
+    old.write_text('{"keep_running_in_tray": true, "audio_retention_days": 30}')
+    assert SettingsStore(old).get().close_to_tray is False
+
+    class Window:
+        hidden = False
+
+        def hide(self):
+            self.hidden = True
+
+    d = Desktop(state, stop_server=lambda: None, with_window=True)
+    d.window, d.tray = Window(), object()
+    d._notify = lambda message: None
+    assert d._on_closing() is True and not d.window.hidden  # closes, so Daybook quits
+
+    state.settings.update({"close_to_tray": True})
+    assert d._on_closing() is False and d.window.hidden  # hides to the tray instead
+
+    d.tray = None  # no tray (a Mac, or the icon failed): always quit
+    assert d._on_closing() is True

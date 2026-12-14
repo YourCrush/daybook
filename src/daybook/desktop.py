@@ -208,8 +208,8 @@ class Desktop:
     # -- window
 
     def _on_closing(self) -> bool:
-        """Closing the window hides it to the tray, unless quitting."""
-        if self._quitting or self.tray is None or not self.state.settings.get().keep_running_in_tray:
+        """Closing the window quits, unless "close to the tray" is on."""
+        if self._quitting or self.tray is None or not self.state.settings.get().close_to_tray:
             return True
         self.window.hide()
         if not self._told_about_tray:

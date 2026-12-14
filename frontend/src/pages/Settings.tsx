@@ -100,14 +100,17 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
           </Row>
         )}
         {desktop?.platform === "win32" && desktop.has_window && (
-          <Row label="When you close the window" hint="Daybook's icon sits in the notification area by the clock.">
+          <Row
+            label="When you close the window"
+            hint="The tray is the notification area by the clock. While Daybook is in the tray, the shortcut and scheduled backups and rollups keep working."
+          >
             <select
               className={select}
-              value={settings.keep_running_in_tray ? "tray" : "quit"}
-              onChange={(e) => update({ keep_running_in_tray: e.target.value === "tray" })}
+              value={settings.close_to_tray ? "tray" : "quit"}
+              onChange={(e) => update({ close_to_tray: e.target.value === "tray" })}
             >
-              <option value="tray">Keep running in the tray, so the shortcut still works</option>
               <option value="quit">Quit Daybook</option>
+              <option value="tray">Keep running in the tray</option>
             </select>
           </Row>
         )}
