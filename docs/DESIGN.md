@@ -279,6 +279,8 @@ A review of the whole app after phase 4 found no way in from outside, and four t
 - **The repository:** actions are pinned to exact commits, Dependabot keeps them and the dependencies current, and `SECURITY.md` explains how to report a problem privately.
 
 ### The local option (December 2026)
+**Status: in testing.** The automated tests use a stand-in for llama.cpp's server. It hasn't run with the real program and models yet.
+
 Some people want nothing to leave their computer. They can choose a local model instead of Claude; Claude stays the default and the better writer.
 - **One interface, two engines.** Every model call already went through two methods, `structured` (a JSON answer in a fixed shape) and `stream_turn` (a chat turn with tools). `local_llm.py` implements both on llama.cpp's server, and `Assistant` sends each call to the engine in settings. Prompts, filing, chat tools and rollups are shared.
 - **No fallback between them, in either direction.** A problem with the local model shows as an error or makes entries wait, so text someone meant to keep local never goes to Claude. For the same reason, restoring an older backup keeps the local choice, and an unreadable `settings.json` that said "local" doesn't fall back to Claude.
