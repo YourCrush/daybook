@@ -15,7 +15,11 @@ param(
     [switch]$NoShortcut,     # skip creating the desktop shortcut
     [switch]$SkipModel,      # skip downloading the speech model now (it downloads on first use)
     [ValidateSet("cohere-transcribe-2", "cohere-transcribe-2-nano")]
-    [string]$Model = "cohere-transcribe-2"
+    [string]$Model = "cohere-transcribe-2",
+    # Don't use Claude: download this language model and write summaries, to-dos and
+    # answers on this computer. You can also choose this later in Settings.
+    [ValidateSet("gemma-4-e4b", "gemma-4-12b", "gemma-4-26b")]
+    [string]$LocalAI
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,7 +66,14 @@ if (-not $SkipModel) {
     if ($LASTEXITCODE -ne 0) { throw "Model download failed. You can run this script again to retry." }
 }
 
-# 4. Desktop shortcut
+# 4. Optional: a language model to use instead of Claude
+if ($LocalAI) {
+    Write-Step "Downloading the local language model"
+    & $python -m daybook.app --local-ai $LocalAI
+    if ($LASTEXITCODE -ne 0) { throw "The local model didn't download. Run this script again to pick up where it stopped." }
+}
+
+# 5. Desktop shortcut
 if (-not $NoShortcut) {
     Write-Step "Creating the desktop shortcut"
     $desktop = [Environment]::GetFolderPath("Desktop")

@@ -30,7 +30,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import __version__
-from .config import AUDIO_SUFFIXES, Paths, Settings
+from .config import AUDIO_SUFFIXES, Paths, Settings, SettingsStore
 from .db import Database, now_iso
 
 log = logging.getLogger(__name__)
@@ -294,9 +294,18 @@ def apply_pending_restore(paths: Paths) -> Path | None:
         _restore_failed(paths, f"Couldn't move files into place: {e.strerror or e}")
         return None
     shutil.rmtree(staging, ignore_errors=True)
+    _keep_local(aside / "settings.json", paths.settings)
     (paths.root / RESTORE_FAILED).unlink(missing_ok=True)
     log.info("Restored %s; the previous journal is in %s", backup, aside)
     return aside
+
+
+def _keep_local(before: Path, restored: Path) -> None:
+    """An older backup may say "use Claude". If everything was running on this
+    computer before the restore, keep it that way."""
+    old = SettingsStore(before).get() if before.exists() else Settings()
+    if old.ai == "local":
+        SettingsStore(restored).update({"ai": "local", "local_model": old.local_model})
 
 
 def _restore_failed(paths: Paths, message: str) -> None:

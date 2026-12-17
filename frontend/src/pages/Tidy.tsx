@@ -30,7 +30,7 @@ interface TidyState {
 
 const ACTION = { merge: "Merge", rename: "Rename", move: "Move", group: "Group", archive: "Archive" };
 
-export default function TidyPage() {
+export default function TidyPage({ local }: { local: boolean }) {
   const [data, setData] = useState<TidyState | null>(null);
   const [ticked, setTicked] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
@@ -113,7 +113,7 @@ export default function TidyPage() {
       {busy && (
         <Panel className="flex items-center gap-3 px-6 py-4 text-[15px]">
           <Spinner />
-          {busy === "Reviewing" ? "Claude is reviewing your topics. This takes up to a minute." : "Applying your changes."}
+          {busy === "Reviewing" ? `${local ? "The model on this computer" : "Claude"} is reviewing your topics. ${local ? "This can take a few minutes" : "This takes up to a minute"}.` : "Applying your changes."}
         </Panel>
       )}
       {problem && <p className="m-0 rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">{problem}</p>}

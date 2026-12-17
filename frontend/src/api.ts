@@ -173,6 +173,9 @@ export interface TodayData {
 
 export interface Status {
   version: string;
+  ai: "claude" | "local";
+  ai_ready: boolean;
+  local_ai: { model: string; ready: boolean; loaded: boolean; loading: boolean } | null;
   api_key: string | null;
   transcriber: { engine: string; loaded: boolean; loading: boolean; device?: string | null };
   recorder: RecorderStatus;
@@ -196,6 +199,8 @@ export interface Settings {
   unload_after_minutes: number;
   audio_retention_days: number;
   topic_strictness: number;
+  ai: "claude" | "local";
+  local_model: string;
   models: { correction: string; understanding: string; topics: string; chat: string; rollups: string };
   embedder: string;
   anthropic_base_url: string;
@@ -205,6 +210,28 @@ export interface Settings {
   hotkey: "off" | "ctrl+alt+d" | "ctrl+alt+r" | "ctrl+shift+space";
   close_to_tray: boolean;
   speak_questions: boolean;
+}
+
+export interface LocalModel {
+  key: string;
+  label: string;
+  bytes: number;
+  needs: string;
+  about: string;
+  installed: boolean;
+  partial_bytes: number;
+}
+
+export interface LocalAi {
+  supported: boolean;
+  models: LocalModel[];
+  suggested: string;
+  hardware: { gpu: string | null; gpu_memory_gb: number | null; memory_gb: number | null };
+  free_bytes: number;
+  download: { model: string; stage: "downloading" | "checking"; done: number; total: number } | null;
+  error: { model: string; message: string } | null;
+  ai: "claude" | "local";
+  model: string;
 }
 
 export interface DesktopStatus {

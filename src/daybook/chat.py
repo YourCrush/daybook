@@ -1,4 +1,4 @@
-"""Chat with your notes: Claude answers using tools over the journal, citing lines.
+"""Chat with your notes: Claude (or the local model) answers using tools over the journal, citing lines.
 
 Notes reach Claude as ``search_result`` blocks with citations enabled, so every
 claim in the answer comes back with the exact passage it cites. Each passage's
@@ -187,7 +187,7 @@ class ChatService:
                 "SELECT id FROM chat_messages WHERE chat_id = ? AND status = 'working'", (chat_id,)
             )
             if busy:
-                raise ChatBusy("Claude is still answering the last question.")
+                raise ChatBusy("Daybook is still answering the last question.")
             with self.db.write() as conn:
                 conn.execute(
                     "INSERT INTO chat_messages(chat_id, role, content, display, created_at) VALUES (?,?,?,?,?)",
@@ -245,7 +245,10 @@ class ChatService:
                     messages=messages + produced,
                     on_text=lambda t: live.__setitem__("text", live["text"] + t),
                 )
-                produced.append({"role": "assistant", "content": turn["content"]})
+                message = {"role": "assistant", "content": turn["content"]}
+                if "local_text" in turn:
+                    message["local_text"] = turn["local_text"]
+                produced.append(message)
                 final = turn
                 if turn["stop_reason"] != "tool_use":
                     break
@@ -259,11 +262,11 @@ class ChatService:
                     results.append(self._run_tool(block))
                 produced.append({"role": "user", "content": results})
             else:
-                raise LLMError("Claude needed too many lookups for this question. Try asking it more narrowly.")
+                raise LLMError("This question needed too many lookups. Try asking it more narrowly.")
 
             if final["stop_reason"] == "refusal":
                 raise LLMError("Claude declined to answer this question.")
-            display = self._display(final["content"], live["steps"])
+            display = self._display(final.get("display_content") or final["content"], live["steps"])
             if final["stop_reason"] == "max_tokens":
                 display["blocks"].append({"text": "\n\n*(The answer was cut off because it ran long.)*", "citations": []})
             self._finish(message_id, chat_id, "done", produced, display, None)

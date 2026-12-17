@@ -218,12 +218,29 @@ def understand(
         effort="medium",
         entry_id=entry_id,
     )
+    if getattr(llm, "is_local", False):
+        drop_mismatched_ids(result.topics, topics)
     if not ask_followups:
         result.followups = []
     result.followups = [f for f in result.followups if f.question.strip()][:MAX_FOLLOWUPS]
     known = {t["id"] for t in open_todos or []}
     result.finished_todos = [f for f in result.finished_todos if f.todo_id in known]
     return result
+
+
+def drop_mismatched_ids(found: list[TopicOut], index: list[dict]) -> None:
+    """Small models sometimes give a topic the id of an unrelated one, which would
+    file the entry in the wrong place. Keep an id only if the names have a word in
+    common; without it, the topic is matched by its exact name or created."""
+    by_id = {t["id"]: t for t in index}
+    for t in found:
+        known = by_id.get(t.existing_topic_id)
+        if known is None:
+            t.existing_topic_id = None
+            continue
+        words = set(_norm(f"{known['name']} {known['aliases'] or ''}").split())
+        if not words & set(_norm(t.name).split()):
+            t.existing_topic_id = None
 
 
 # ---- filing --------------------------------------------------------------------

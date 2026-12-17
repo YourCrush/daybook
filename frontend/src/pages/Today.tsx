@@ -32,14 +32,16 @@ export default function TodayPage({ status, autoRecord, onChange }: { status: St
         </div>
       </header>
 
-      {status && !status.api_key && (
+      {status && !status.ai_ready && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] bg-warn-soft px-5 py-3.5 text-[15px] text-warn-ink">
           <span>
-            Add your Claude API key so Daybook can summarize and file your entries. Recordings are still saved and transcribed
-            in the meantime.
+            {status.ai === "local"
+              ? "The local model isn't downloaded yet, so entries can't be summarized and filed."
+              : "Choose who summarizes and files your entries: Claude, with your own API key, or a free model that runs on this computer."}{" "}
+            Recordings are still saved and transcribed in the meantime.
           </span>
           <a href="#/settings" className="font-semibold text-warn-ink">
-            Add API key
+            Open Settings
           </a>
         </div>
       )}
@@ -392,7 +394,7 @@ function DayRibbon({ entries }: { entries: EntrySummary[] }) {
                 : e.status === "failed"
                   ? "Needs attention"
                   : e.status === "needs_api_key"
-                    ? "Waiting for API key"
+                    ? "Waiting for setup"
                     : "Processing";
             return (
               <a
@@ -491,7 +493,7 @@ export function EntryProblem({ e, onRetry }: { e: { id: string; status: string; 
   if (e.status === "needs_api_key") {
     return (
       <div className="text-[13px] text-muted">
-        Waiting for your Claude API key. <a href="#/settings">Add it in Settings</a> and this entry will continue.
+        {e.error ?? "Waiting for setup."} <a href="#/settings">Open Settings</a>
       </div>
     );
   }

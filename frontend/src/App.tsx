@@ -40,9 +40,9 @@ export default function App() {
   } else if (page === "search") {
     content = <SearchPage params={params} />;
   } else if (page === "chat") {
-    content = <ChatPage chatId={parts[1] ? Number(parts[1]) : null} prefill={params.get("ask")} />;
+    content = <ChatPage local={status?.ai === "local"} chatId={parts[1] ? Number(parts[1]) : null} prefill={params.get("ask")} />;
   } else if (page === "tidy") {
-    content = <TidyPage />;
+    content = <TidyPage local={status?.ai === "local"} />;
     active = "topics";
   } else if (page === "trash") {
     content = <TrashPage />;

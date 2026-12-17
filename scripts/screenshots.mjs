@@ -76,6 +76,7 @@ const shots = [
   { name: "tidy", hash: "#/tidy", height: 720 },
   { name: "trash", hash: "#/trash", height: 560 },
   { name: "settings", hash: "#/settings", height: 1100 },
+  { name: "local-ai", hash: "#/settings", height: 700, mock: "local-ai" },
   { name: "backup", hash: "#/settings", height: 820, then: scrollToHeading("Backup") },
 ];
 
@@ -116,12 +117,23 @@ const patch = `(() => {
         hotkey_choices: ["ctrl+alt+d", "ctrl+alt+r", "ctrl+shift+space"].map((id) => ({ id, label: label(id) })),
       });
     }
+    // The local option, partway through a download. Nothing is downloaded.
+    if (sessionStorage.getItem("mock") === "local-ai" && url.pathname === "/api/local-ai") {
+      const data = await (await realFetch(input, init)).json();
+      const m = data.models.find((x) => x.key === "gemma-4-12b");
+      data.hardware = { gpu: "NVIDIA GeForce RTX 4070", gpu_memory_gb: 12, memory_gb: 32 };
+      Object.assign(data, { suggested: m.key, free_bytes: 412e9, ai: "local", supported: true });
+      data.download = { model: m.key, stage: "downloading", done: 3.1e9, total: m.bytes };
+      return json(data);
+    }
     const res = await realFetch(input, init);
     if (!(res.headers.get("content-type") || "").includes("json")) return res;
     const data = scrub(await res.clone().json());
     if (url.pathname === "/api/backup") data.can_browse = true;
     // Never read follow-up questions aloud while taking screenshots.
     if (url.pathname === "/api/settings") data.speak_questions = false;
+    if (sessionStorage.getItem("mock") === "local-ai" && url.pathname === "/api/settings") Object.assign(data, { ai: "local", local_model: "gemma-4-12b" });
+    if (sessionStorage.getItem("mock") === "local-ai" && url.pathname === "/api/status") Object.assign(data, { ai: "local", ai_ready: false });
     if (sessionStorage.getItem("mock") === "recording" && url.pathname === "/api/status")
       data.recorder = { recording: true, elapsed_s: 94, level: 0.4, error: null };
     return new Response(JSON.stringify(data), { status: res.status, headers: res.headers });

@@ -69,7 +69,7 @@ A personal, single-user desktop app you talk to about your day. It records you (
 | Recording | **sounddevice** (PortAudio) | Recording happens in the backend rather than the WebView. That avoids WebView mic-permission quirks and makes a global hotkey possible later. |
 | Transcription | **Cohere Transcribe 2 (2B)** via Hugging Face Transformers, on the GPU | See below. |
 | Embeddings | **Qwen3-Embedding-0.6B** on the local GPU | Apache-2.0, small, strong on retrieval benchmarks. |
-| Language model | **Claude API** (Anthropic Python SDK) | Correction, summaries, tagging, follow-ups, chat, rollups and tidy-up. Model per task is configurable. Uses prompt caching for the vocabulary list and topic index. |
+| Language model | **Claude API** (Anthropic Python SDK) | Correction, summaries, tagging, follow-ups, chat, rollups and tidy-up. Or a local Gemma 4 model through llama.cpp, if you choose it. Claude model per task is configurable. Uses prompt caching for the vocabulary list and topic index. |
 
 ### Transcription
 
@@ -169,7 +169,7 @@ You tick the proposals you want, then apply them. Every applied operation is wri
   - `todos`, `vocabulary`, `rollups`
   - `chats`, `chat_messages`
   - `operations` (undo log), `jobs`
-- **Privacy:** audio never leaves the machine. Transcript text goes to the Claude API for processing and chat; nothing else leaves the machine.
+- **Privacy:** audio never leaves the machine. With Claude, transcript text goes to the Claude API for processing and chat; nothing else leaves the machine. With the local option, no journal content leaves it.
 - **API key:** entered in Settings and stored with Windows Credential Manager (via `keyring`), not in a plain file.
 - **Backup (later):** the whole app state is one folder, so backup can start as a scheduled copy or zip to a location you choose (OneDrive, NAS, external drive).
 
@@ -277,6 +277,18 @@ A review of the whole app after phase 4 found no way in from outside, and four t
 - **Only Daybook's own page can call the API.** Requests a browser marks as cross-site or same-site (`Sec-Fetch-Site`) are refused, and the token is only accepted in a URL for audio playback, which can't send headers. This matters most for the developer setup, where the token is the fixed `dev`.
 - **Restoring is staged and reversible.** A backup is treated as untrusted: only the database, settings, `notes/` and `audio/` are taken from it; the database must pass `PRAGMA quick_check`; settings are re-validated. Only then is the current journal moved aside, and if moving files fails partway, it's put back. A failed restore leaves a note that Settings shows.
 - **The repository:** actions are pinned to exact commits, Dependabot keeps them and the dependencies current, and `SECURITY.md` explains how to report a problem privately.
+
+### The local option (December 2026)
+Some people want nothing to leave their computer. They can choose a local model instead of Claude; Claude stays the default and the better writer.
+- **One interface, two engines.** Every model call already went through two methods, `structured` (a JSON answer in a fixed shape) and `stream_turn` (a chat turn with tools). `local_llm.py` implements both on llama.cpp's server, and `Assistant` sends each call to the engine in settings. Prompts, filing, chat tools and rollups are shared.
+- **No fallback between them, in either direction.** A problem with the local model shows as an error or makes entries wait, so text someone meant to keep local never goes to Claude. For the same reason, restoring an older backup keeps the local choice, and an unreadable `settings.json` that said "local" doesn't fall back to Claude.
+- **llama.cpp's server as a separate program**, not a Python binding: official prebuilt downloads for each system, no compiler, no second CUDA install, and a crash can't take Daybook down. Windows and Linux use the Vulkan build (any GPU brand, with the driver that's already there); Macs use Metal.
+- **Gemma 4, Google's own quantized files**: Apache 2.0, one file per model, no account needed. Three sizes cover a laptop to a 24 GB GPU. The catalog is fixed. Each file is pinned to a revision and a SHA-256 in `local_store.py`, so updating a model is a code change.
+- **Files are downloaded by Daybook itself**, to `local-ai` in the data folder, only when asked. They resume after an interruption, are checked before use, and are left out of backups. Removing the last model deletes the folder.
+- **Contained like the rest of the app.** The server listens on 127.0.0.1 on a free port with a random key per start, in offline mode, without its web page. `LLAMA_*` variables from the environment are dropped, so they can't change where it listens. On Windows a job object stops it if Daybook crashes.
+- **One model on the GPU at a time.** Speech, search and the language model share one lock, and the language model stops before the speech model loads.
+- **Citations are numbered lines.** The local model has no citation feature, so passages are numbered and it writes `[12]`. Daybook removes the markers while streaming and turns them into the same links. Numbers that don't exist are dropped.
+- **Guard against wrong topic numbers.** A smaller model sometimes picks an existing topic's number that doesn't match the name it wrote. With a local model, that number is ignored unless the names agree.
 
 ## Open questions
 - **Name:** "Daybook" is a placeholder.
