@@ -2,7 +2,7 @@
 
 [![Checks](https://github.com/YourCrush/daybook/actions/workflows/checks.yml/badge.svg)](https://github.com/YourCrush/daybook/actions/workflows/checks.yml)
 
-A private voice journal for Windows and macOS. You talk about your day. Daybook transcribes the recording on your own computer, then fixes names, summarizes it, picks out to-dos and mood, and files it under topics that grow as you use it. You choose what does that second part: Claude, or a free model that runs on your computer too. Later you can search it, ask questions about it, and ask for weekly and monthly rollups.
+A private voice journal for Windows and macOS. You talk about your day. Daybook transcribes the recording on your own computer, then fixes names, summarizes it, picks out to-dos and mood, and files it under topics that grow as you use it. You choose what does that second part: Claude, or a free model that runs on your computer too ([still being tested](#claude-or-a-model-on-your-computer)). Later you can search it, ask questions about it, and ask for weekly and monthly rollups.
 
 ![The Today screen: a record button, a follow-up question, today's entries and open to-dos](docs/screenshots/today.png)
 
@@ -71,7 +71,7 @@ Install options:
 | `-NoShortcut` | Skips the desktop shortcut |
 | `-SkipModel` | Waits until the first recording to download the speech model |
 | `-Model cohere-transcribe-2-nano` | Uses the smaller, faster speech model (slightly less accurate) |
-| `-LocalAI gemma-4-12b` | Uses a [local model](#claude-or-a-model-on-your-computer) instead of Claude, and downloads it now |
+| `-LocalAI gemma-4-12b` | In testing: uses a [local model](#claude-or-a-model-on-your-computer) instead of Claude, and downloads it now |
 
 **Updating:** get the latest version of this folder (`git pull`), then run `install.ps1` again. Your journal lives elsewhere (see [Your data and privacy](#your-data-and-privacy)), so updating never touches it. After an update, Daybook upgrades its database the first time it starts.
 
@@ -86,7 +86,7 @@ You need a Mac with Apple silicon (M1 or later) and macOS 13 or later, with abou
    ./install.sh
    ```
 
-   This installs [uv](https://docs.astral.sh/uv/) if needed, creates a private Python environment in `.venv`, downloads the models (about 5.5 GB) and adds **Daybook** to `~/Applications`. It doesn't need admin rights or change system Python. Options: `--model cohere-transcribe-2-nano` for the smaller speech model, `--skip-model` to download it on the first recording, `--no-app` to skip the app, `--local-ai gemma-4-12b` to use a [local model](#claude-or-a-model-on-your-computer) instead of Claude.
+   This installs [uv](https://docs.astral.sh/uv/) if needed, creates a private Python environment in `.venv`, downloads the models (about 5.5 GB) and adds **Daybook** to `~/Applications`. It doesn't need admin rights or change system Python. Options: `--model cohere-transcribe-2-nano` for the smaller speech model, `--skip-model` to download it on the first recording, `--no-app` to skip the app, `--local-ai gemma-4-12b` to use a [local model](#claude-or-a-model-on-your-computer) instead of Claude (in testing).
 3. Open Daybook from `~/Applications` (or Spotlight). The first time you record, macOS asks to let Daybook use the microphone; choose **Allow**.
 4. In **Settings**, paste your Claude API key and press **Test**, or choose **On this computer**. The key is stored in your Keychain.
 5. For the [shortcut](#shortcut-and-tray) to work from other apps, allow Daybook in **System Settings → Privacy & Security → Accessibility**. Settings in Daybook tells you if it's needed.
@@ -99,9 +99,11 @@ To update, `git pull` and run `./install.sh` again.
 
 ### Claude, or a model on your computer
 
+> **The local option is still being tested.** Its automated tests use a stand-in for the model; it hasn't been tried with a real one yet. Expect rough edges, and treat the quality, speed and hardware figures below as estimates. If something fails or a summary is poor, please [open an issue](https://github.com/YourCrush/daybook/issues) with the model you chose, your graphics card and what happened. Leave out anything private from your journal. Using Claude isn't affected.
+
 Turning speech into text always happens on your computer. The next step, writing summaries and filing entries, finding to-dos and mood, and answering questions, can be done in one of two ways. Choose under **Settings → Who writes your notes**:
 
-| | Claude (the default) | On this computer |
+| | Claude (the default) | On this computer (in testing) |
 |---|---|---|
 | **What leaves your computer** | Transcript text, your questions, and the entries needed to answer them. Never audio. | Nothing you record or write |
 | **Quality** | Best | Lower. It misses more details and makes more mistakes, especially the small model. |
@@ -127,8 +129,6 @@ Daybook does the downloading. When you choose **On this computer**, it suggests 
 - The internet is still used to download models, and nothing about your journal is sent when that happens.
 
 The models are [Gemma 4](https://huggingface.co/google) by Google (Apache 2.0 license), run with [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT license). This option isn't available on Intel Macs.
-
-> The local option is new. If a summary is poor or something fails, please open an issue, and say which model and graphics card you have.
 
 ## Using Daybook
 
