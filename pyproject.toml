@@ -8,6 +8,7 @@ dependencies = [
     "anthropic>=0.80",
     "av>=14",
     "fastapi>=0.115",
+    "httpx>=0.28",
     "keyring>=25",
     "numpy>=2",
     "pillow>=11",

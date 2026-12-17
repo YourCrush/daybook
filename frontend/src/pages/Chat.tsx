@@ -14,7 +14,7 @@ const SUGGESTIONS = [
   "What's been on my mind most this month?",
 ];
 
-export default function ChatPage({ chatId, prefill }: { chatId: number | null; prefill: string | null }) {
+export default function ChatPage({ local, chatId, prefill }: { local: boolean; chatId: number | null; prefill: string | null }) {
   const { data: chats, refresh: refreshChats } = usePolled(() => api.get<ChatSummary[]>("/api/chats"), 15000);
   const [chat, setChat] = useState<ChatDetail | null>(null);
   const [draft, setDraft] = useState("");
@@ -157,8 +157,9 @@ export default function ChatPage({ chatId, prefill }: { chatId: number | null; p
           <div className="flex flex-col gap-2 py-2">
             <h2 className="m-0 font-serif text-2xl font-medium">Ask about your notes</h2>
             <p className="m-0 max-w-[60ch] text-[15px] leading-normal text-body">
-              Claude searches your entries, topics, to-dos and mood, and answers with links to the exact lines it used. Each
-              answer costs a few cents of Claude API usage.
+              {local
+                ? "A model on this computer searches your entries, topics, to-dos and mood, and answers with links to the lines it used. Nothing is sent anywhere. It can be wrong, so check the links."
+                : "Claude searches your entries, topics, to-dos and mood, and answers with links to the exact lines it used. Each answer costs a few cents of Claude API usage."}
             </p>
           </div>
         )}

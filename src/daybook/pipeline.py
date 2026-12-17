@@ -18,7 +18,8 @@ from .audio import decode_mono_16k
 from .config import LONG_ENTRY_MINUTES, Paths, SettingsStore
 from .db import Database, now_iso
 from .embeddings import Embedder, make_embedder
-from .llm import LLM, LLMError, NoApiKey
+from .llm import LLMError, NoApiKey
+from .local_llm import Assistant, LocalLLM
 from .mirror import Mirror
 from .processing import (
     Correction,
@@ -42,7 +43,8 @@ ACTIVE = (QUEUED, TRANSCRIBING, CORRECTING, UNDERSTANDING)
 
 
 class Pipeline:
-    def __init__(self, db: Database, paths: Paths, settings: SettingsStore, llm: LLM, mirror: Mirror):
+    def __init__(self, db: Database, paths: Paths, settings: SettingsStore, llm: Assistant, mirror: Mirror,
+                 local: LocalLLM | None = None):
         self.db = db
         self.paths = paths
         self.settings = settings
@@ -54,7 +56,11 @@ class Pipeline:
         self._lock = threading.Lock()
         self._transcriber: Transcriber | None = None
         # The GPU model runs one clip at a time (entries and spoken answers).
+        # A local language model takes turns with it through the same lock.
         self._gpu_lock = threading.Lock()
+        self._local = local
+        if local:
+            local.attach(self._gpu_lock, self._free_gpu)
         self._transcriber_key: tuple | None = None
         self._embedder: Embedder | None = None
         self._embedder_key: tuple | None = None
@@ -127,6 +133,19 @@ class Pipeline:
             self._embedder_key = key
         return self._embedder
 
+    def _free_gpu(self) -> None:
+        """Unload the speech and search models to make room for the local language model."""
+        if self._transcriber is not None:
+            self._transcriber.unload()
+        if self._embedder is not None:
+            self._embedder.unload()
+
+    def _speech_to_text(self, samples):
+        with self._gpu_lock:
+            if self._local:
+                self._local.release()  # does nothing unless a local language model is loaded
+            return self.transcriber().transcribe(samples, self.settings.get().language)
+
     def transcriber_status(self) -> dict:
         if self._transcriber is None:
             return {"engine": self.settings.get().transcriber, "loaded": False, "loading": False}
@@ -183,9 +202,7 @@ class Pipeline:
     def transcribe_clip(self, path) -> str:
         """Transcribe a short recording, such as a spoken answer, and return its text."""
         samples = decode_mono_16k(path)
-        with self._gpu_lock:
-            result = self.transcriber().transcribe(samples, self.settings.get().language)
-        return result.text.strip()
+        return self._speech_to_text(samples).text.strip()
 
     def _index(self, entry_id: str) -> None:
         """Search indexing never fails an entry: on error it's retried at next start."""
@@ -203,8 +220,7 @@ class Pipeline:
         if audio_file is None or not audio_file.exists():
             raise RuntimeError("The audio file for this entry is missing.")
         samples = decode_mono_16k(audio_file)
-        with self._gpu_lock:
-            result = self.transcriber().transcribe(samples, self.settings.get().language)
+        result = self._speech_to_text(samples)
         segments = segments_from_words(result.words, result.text)
         with self.db.write() as conn:
             conn.execute("DELETE FROM entry_segments WHERE entry_id = ?", (entry["id"],))

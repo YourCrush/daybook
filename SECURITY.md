@@ -13,6 +13,7 @@ You'll get a reply as soon as possible. Fixes go out as new commits on `main`; u
 - The local server (`src/daybook/api.py`): anything a web page, another user's program or a crafted file could do to it.
 - Handling of files Daybook reads: uploaded audio, backups being restored, its own database and settings.
 - What's sent to Claude, and what a Claude answer can make the window do.
+- The local model option: what gets downloaded and run, and who can reach its server.
 - The installers and the GitHub workflows.
 
 The design and the protections already in place are described in [docs/DESIGN.md](docs/DESIGN.md) (see "Security review") and in the README under "Your data and privacy".

@@ -90,6 +90,9 @@ export function Sidebar({
           <span className="h-2 w-2 flex-none rounded-full" style={{ background: dot }} aria-hidden="true" />
           <span>{engineLine}</span>
         </div>
+        {status?.ai === "local" && (
+          <div>{status.local_ai?.loading ? "Loading the local model…" : "Your notes are written on this computer. Nothing is sent to Claude."}</div>
+        )}
         <div>Audio is kept for {status?.audio_retention_days ?? 60} days. Notes are kept until you delete them.</div>
         <a
           href="#/settings"

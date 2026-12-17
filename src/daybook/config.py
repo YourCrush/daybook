@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Literal
@@ -90,6 +91,11 @@ class Settings(BaseModel):
     audio_retention_days: int = Field(default=60, ge=1, le=3650)
     # 0 = strongly prefer existing topics, 100 = create new ones freely.
     topic_strictness: int = Field(default=35, ge=0, le=100)
+    # What writes the summaries, topics, to-dos, chat answers and rollups: Claude
+    # (the default) or an open-source model on this computer. Daybook never
+    # switches between them by itself.
+    ai: Literal["claude", "local"] = "claude"
+    local_model: Literal["gemma-4-e4b", "gemma-4-12b", "gemma-4-26b"] = "gemma-4-12b"
     models: ModelSettings = ModelSettings()
     # Follow-up questions after an entry is filed: never, always, or only for
     # entries at least LONG_ENTRY_MINUTES long.
@@ -155,6 +161,8 @@ class Paths:
         self.logs = root / "logs"
         self.settings = root / "settings.json"
         self.tmp = root / "tmp"
+        # The optional local language model. Not part of backups.
+        self.local_ai = root / "local-ai"
 
     def audio_file(self, rel: str | None) -> Path | None:
         """A stored audio path (relative to the data folder), if it's inside audio/."""
@@ -180,11 +188,16 @@ class SettingsStore:
 
     def _load(self) -> Settings:
         if self.path.exists():
+            text = self.path.read_text(encoding="utf-8", errors="replace")
             try:
-                return Settings.model_validate_json(self.path.read_text(encoding="utf-8"))
+                return Settings.model_validate_json(text)
             except ValueError:
                 # Keep the unreadable file for inspection rather than overwriting it.
-                self.path.rename(self.path.with_suffix(".json.unreadable"))
+                self.path.replace(self.path.with_suffix(".json.unreadable"))
+                # Back to the defaults, except that someone who chose to keep
+                # everything on this computer must not end up using Claude.
+                if re.search(r'"ai"\s*:\s*"local"', text):
+                    return Settings(ai="local")
         return Settings()
 
     def get(self) -> Settings:

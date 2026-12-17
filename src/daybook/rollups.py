@@ -201,7 +201,7 @@ class RollupService:
         if not entries:
             raise RollupError("There are no filed entries in those dates.")
         with self._lock:
-            out = self._ask_claude(kind, start, end, entries)
+            out = self._ask(kind, start, end, entries)
             topic_ids = {
                 t["name"].lower(): t["id"]
                 for t in self.db.all("SELECT id, name FROM topics WHERE deleted_at IS NULL")
@@ -219,7 +219,7 @@ class RollupService:
                     """INSERT INTO rollups(kind, start_date, end_date, title, content, entry_ids, model, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                     (kind, start.isoformat(), end.isoformat(), period_title(kind, start, end), to_json(content),
-                     to_json([e["id"] for e in entries]), self.settings.get().models.rollups, now_iso()),
+                     to_json([e["id"] for e in entries]), self._model(), now_iso()),
                 )
                 new_id = cur.lastrowid
                 if replace_id:
@@ -230,10 +230,10 @@ class RollupService:
         """What writing this rollup would involve: entry count and a rough cost range."""
         end = min(end, date.today())
         entries = self._entries(start.isoformat(), end.isoformat()) if end >= start else []
-        model = self.settings.get().models.rollups
-        out = {"entries": len(entries), "model": model, "title": period_title(kind, start, end),
+        model, local = self._model(), self._is_local()
+        out = {"local": local, "entries": len(entries), "model": model, "title": period_title(kind, start, end),
                "start": start.isoformat(), "end": end.isoformat(), "low_usd": None, "high_usd": None}
-        if entries:
+        if entries and not local:
             chars = len(prompts.ROLLUP_SYSTEM) + len(self._prompt(kind, start, end, entries))
             low, high = pricing.estimate_usd(model, input_tokens=chars // 3, output_tokens=(1500, 5000))
             out["low_usd"], out["high_usd"] = low, high
@@ -276,7 +276,14 @@ class RollupService:
             lines.append("Still open: " + "; ".join(todos["still_open"]))
         return "\n".join(lines)
 
-    def _ask_claude(self, kind: str, start: date, end: date, entries: list[dict]) -> RollupOut:
+    def _is_local(self) -> bool:
+        return getattr(self.pipeline.llm, "is_local", False)
+
+    def _model(self) -> str:
+        s = self.settings.get()
+        return s.local_model if self._is_local() else s.models.rollups
+
+    def _ask(self, kind: str, start: date, end: date, entries: list[dict]) -> RollupOut:
         return self.pipeline.llm.structured(
             task="rollup",
             model=self.settings.get().models.rollups,

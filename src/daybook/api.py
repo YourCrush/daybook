@@ -40,6 +40,8 @@ from .config import Paths, SettingsStore
 from .db import Database, now_iso, to_json
 from .ingest import IngestError, from_recording, from_upload
 from .llm import LLMError, NoApiKey
+from .local_llm import LocalLLM
+from .local_store import LOCAL_MODELS, LocalAIError
 from .mirror import Mirror
 from .pipeline import ACTIVE, Pipeline
 from .recorder import Recorder, list_input_devices
@@ -81,6 +83,7 @@ class AppState:
     token: str
     port: int = 0
     rollups: RollupService | None = None
+    local: LocalLLM | None = None
     # The app window, tray and hotkey (app.py sets it; None in tests and --browser).
     desktop: Any = None
 
@@ -126,6 +129,10 @@ def stop_recording(state: AppState) -> str:
 
 class ApiKeyIn(BaseModel):
     key: str
+
+
+class LocalModelIn(BaseModel):
+    model: str
 
 
 class SegmentEdit(BaseModel):
@@ -282,9 +289,15 @@ def create_app(state: AppState) -> FastAPI:
         waiting = db.one(
             "SELECT count(*) AS n FROM entries WHERE deleted_at IS NULL AND status = 'needs_api_key'"
         )["n"]
+        ai = state.settings.get().ai
+        key = credentials.get_api_key()
         return {
             "version": __version__,
-            "api_key": credentials.describe_key(credentials.get_api_key()),
+            "ai": ai,
+            # Whether the chosen option can work: a key for Claude, or a downloaded model.
+            "ai_ready": state.local.ready() if ai == "local" else bool(key),
+            "local_ai": state.local.status() if ai == "local" else None,
+            "api_key": credentials.describe_key(key),
             "transcriber": pipeline.transcriber_status(),
             "recorder": recorder.status(),
             "processing": active,
@@ -299,13 +312,57 @@ def create_app(state: AppState) -> FastAPI:
 
     @app.patch("/api/settings")
     def patch_settings(patch: dict[str, Any]) -> dict:
+        before = state.settings.get()
         try:
-            updated = state.settings.update(patch).model_dump()
+            after = state.settings.update(patch)
         except ValueError as e:
             raise HTTPException(422, str(e)) from e
+        updated = after.model_dump()
+        if (before.ai, before.local_model) != (after.ai, after.local_model):
+            if after.ai != "local":
+                threading.Thread(target=_stop_local_model, daemon=True).start()
+            pipeline.retry_waiting_for_key()
         if state.desktop:
             state.desktop.settings_changed()
         return updated
+
+    # ---- the local model ----------------------------------------------------
+
+    def _stop_local_model() -> None:
+        with state.local.gpu_lock:  # waits for an answer in progress
+            state.local.release()
+
+    @app.get("/api/local-ai")
+    def local_ai() -> dict:
+        s = state.settings.get()
+        return state.local.store.status() | {"ai": s.ai, "model": s.local_model}
+
+    @app.post("/api/local-ai/download")
+    def local_ai_download(body: LocalModelIn) -> dict:
+        try:
+            state.local.store.start_download(body.model)
+        except LocalAIError as e:
+            raise HTTPException(409, str(e)) from e
+        return local_ai()
+
+    @app.post("/api/local-ai/cancel")
+    def local_ai_cancel() -> dict:
+        state.local.store.cancel()
+        return local_ai()
+
+    @app.delete("/api/local-ai/models/{model}")
+    def local_ai_remove(model: str) -> dict:
+        if model not in LOCAL_MODELS:
+            raise HTTPException(404, "That isn't one of the models Daybook offers.")
+        if state.local.server.model == model:
+            _stop_local_model()
+        try:
+            freed = state.local.store.remove(model)
+        except LocalAIError as e:
+            raise HTTPException(409, str(e)) from e
+        except OSError as e:
+            raise HTTPException(409, f"Couldn't remove the model: {e.strerror or e}") from e
+        return local_ai() | {"freed_bytes": freed}
 
     @app.put("/api/api-key")
     def set_key(body: ApiKeyIn) -> dict:

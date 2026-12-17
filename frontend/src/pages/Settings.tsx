@@ -1,8 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError, type BackupStatus, type DesktopStatus, type Microphone, type Settings, type Status, type VocabWord } from "../api";
 import { useDialogs } from "../components/Confirm";
-import { Button, Panel } from "../components/ui";
+import { input, Row, Section, select } from "../components/form";
+import { Button } from "../components/ui";
 import { clock, longDate } from "../format";
+import { AiSection } from "./AiSection";
 
 const MODELS = [
   { id: "claude-opus-5-5", label: "Claude Opus 5.5 (best quality)" },
@@ -56,7 +58,14 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
         <h1 className="m-0 font-serif text-[40px] leading-[1.15] font-medium tracking-[-0.015em]">Settings</h1>
       </header>
 
-      <ApiKeySection status={status} onChange={onChange} />
+      <AiSection
+        settings={settings}
+        onSettings={(s) => {
+          setSettings(s);
+          onChange();
+        }}
+      />
+      {settings.ai === "claude" && <ApiKeySection status={status} onChange={onChange} />}
 
       <Section title="Recording" description="Daybook records from this microphone when you press the record button.">
         <Row label="Microphone">
@@ -132,7 +141,7 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
             ))}
           </select>
         </Row>
-        <Row label="Free GPU memory after" hint="The model unloads when idle, so games and other apps get the GPU back.">
+        <Row label="Free GPU memory after" hint="Models unload when idle, so games and other apps get the GPU back.">
           <select
             className={select}
             value={settings.unload_after_minutes}
@@ -199,7 +208,7 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
 
       <Section
         title="Rollups"
-        description="Ticked ones are written for you, each as one Claude request, and only for periods with entries. You can also write one any time from the Rollups screen."
+        description={`Ticked ones are written for you${settings.ai === "claude" ? ", each as one Claude request, and" : ","} only for periods with entries. You can also write one any time from the Rollups screen.`}
       >
         {(
           [
@@ -224,31 +233,33 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
 
       <VocabularySection />
 
-      <Section
-        title="Claude models"
-        description="Which Claude model does each job. Cheaper models cost less per entry; see your usage below."
-      >
-        {(
-          [
-            ["correction", "Fixing names and terms"],
-            ["understanding", "Summaries, to-dos and topics"],
-            ["topics", "Topic summaries"],
-            ["chat", "Chat answers"],
-            ["rollups", "Rollups and tidy-up"],
-          ] as const
-        ).map(([task, label]) => (
-          <Row key={task} label={label}>
-            <select className={select} value={settings.models[task]} onChange={(e) => update({ models: { [task]: e.target.value } })}>
-              {MODELS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </Row>
-        ))}
-        <UsageTable />
-      </Section>
+      {settings.ai === "claude" && (
+        <Section
+          title="Claude models"
+          description="Which Claude model does each job. Cheaper models cost less per entry; see your usage below."
+        >
+          {(
+            [
+              ["correction", "Fixing names and terms"],
+              ["understanding", "Summaries, to-dos and topics"],
+              ["topics", "Topic summaries"],
+              ["chat", "Chat answers"],
+              ["rollups", "Rollups and tidy-up"],
+            ] as const
+          ).map(([task, label]) => (
+            <Row key={task} label={label}>
+              <select className={select} value={settings.models[task]} onChange={(e) => update({ models: { [task]: e.target.value } })}>
+                {MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </Row>
+          ))}
+          <UsageTable />
+        </Section>
+      )}
 
       <Section title="Storage" description="Everything Daybook keeps is in one folder on this computer.">
         <Row label="Data folder">
@@ -288,34 +299,6 @@ export default function SettingsPage({ status, onChange }: { status: Status | nu
       <BackupSection settings={settings} onSettings={setSettings} />
       <p className="m-0 text-[13px] text-muted">Daybook {status?.version}</p>
     </>
-  );
-}
-
-const select =
-  "h-10 w-full max-w-[460px] rounded-xl border border-line bg-panel px-3 text-[15px] text-ink focus:border-accent";
-const input = "h-10 rounded-xl border border-line bg-panel px-3 text-[15px] text-ink focus:border-accent";
-
-function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
-  return (
-    <Panel className="flex flex-col gap-5 px-8 py-7">
-      <div>
-        <h2 className="m-0 text-[19px] font-semibold">{title}</h2>
-        {description && <p className="mt-1 mb-0 max-w-[68ch] text-[15px] text-muted">{description}</p>}
-      </div>
-      {children}
-    </Panel>
-  );
-}
-
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-start gap-x-8 gap-y-2">
-      <div className="w-[220px] flex-none pt-2">
-        <div className="text-[15px] font-semibold">{label}</div>
-        {hint && <div className="mt-0.5 text-[13px] leading-snug text-muted">{hint}</div>}
-      </div>
-      <div className="min-w-[280px] flex-1">{children}</div>
-    </div>
   );
 }
 

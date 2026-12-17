@@ -37,6 +37,8 @@ from .config import Paths, SettingsStore, default_data_dir
 from .db import Database, now_iso
 from .ingest import IngestError, from_recording
 from .llm import LLM, Usage
+from .local_llm import Assistant, LocalLLM
+from .local_store import LOCAL_MODELS, LocalAIError, LocalStore
 from .mirror import Mirror
 from .pipeline import Pipeline
 from .recorder import Recorder
@@ -155,13 +157,16 @@ def build_state(paths: Paths, token: str) -> AppState:
                  u.cache_read_tokens, u.cache_write_tokens, now_iso()),
             )
 
-    llm = LLM(lambda: settings.get().anthropic_base_url, on_usage=record_usage)
+    claude = LLM(lambda: settings.get().anthropic_base_url, on_usage=record_usage)
+    store = LocalStore(paths.local_ai)
+    local = LocalLLM(settings, store, paths.logs)
     mirror = Mirror(db, paths.notes)
-    pipeline = Pipeline(db, paths, settings, llm, mirror)
+    pipeline = Pipeline(db, paths, settings, Assistant(settings, claude, local), mirror, local)
+    store.on_ready = pipeline.retry_waiting_for_key
     return AppState(
         paths=paths, db=db, settings=settings, pipeline=pipeline,
         recorder=Recorder(paths.tmp), mirror=mirror, chat=ChatService(db, pipeline, settings),
-        token=token, rollups=RollupService(db, settings, pipeline),
+        token=token, rollups=RollupService(db, settings, pipeline), local=local,
     )
 
 
@@ -194,6 +199,22 @@ def download_models(variant: str) -> int:
     return 0
 
 
+def download_local_ai(key: str) -> int:
+    """Installer option: download a local model and turn the local option on."""
+    paths = Paths(default_data_dir())
+    paths.ensure()
+    store = LocalStore(paths.local_ai)
+    print(f"Downloading {LOCAL_MODELS[key].label} ({LOCAL_MODELS[key].file.size / 1e9:.1f} GB, only needed once)...")
+    try:
+        store.install(key)
+    except LocalAIError as e:
+        print(e)
+        return 1
+    SettingsStore(paths.settings).update({"ai": "local", "local_model": key})
+    print("Ready. Daybook will write summaries, to-dos and answers on this computer.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="daybook", description="Daybook voice journal")
     parser.add_argument("--browser", action="store_true", help="print a URL instead of opening a window")
@@ -202,10 +223,16 @@ def main(argv: list[str] | None = None) -> int:
         "--download-model", nargs="?", const="cohere-transcribe-2", metavar="VARIANT",
         help="download the speech and search models now (used by the installer), then exit",
     )
+    parser.add_argument(
+        "--local-ai", choices=list(LOCAL_MODELS), metavar="MODEL",
+        help=f"download a local language model and use it instead of Claude, then exit ({', '.join(LOCAL_MODELS)})",
+    )
     args = parser.parse_args(argv)
 
     if args.download_model:
         return download_models(args.download_model)
+    if args.local_ai:
+        return download_local_ai(args.local_ai)
 
     paths = Paths(default_data_dir())
     paths.ensure()
@@ -273,6 +300,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         log.info("Shutting down")
         desktop.stop()
+        if state.local:
+            state.local.close()
         state.recorder.stop()  # keeps a recording in progress as a WAV in tmp/
         server.should_exit = True
         thread.join(timeout=5)

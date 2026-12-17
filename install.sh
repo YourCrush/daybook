@@ -9,6 +9,7 @@
 #   ./install.sh                                  # standard install
 #   ./install.sh --model cohere-transcribe-2-nano # smaller, faster speech model
 #   ./install.sh --skip-model --no-app            # skip the download or the app
+#   ./install.sh --local-ai gemma-4-12b           # no Claude: run the language model here too
 #
 # Linux works for development: run `uv sync` and `uv run daybook`.
 
@@ -17,12 +18,14 @@ set -euo pipefail
 MODEL="cohere-transcribe-2"
 SKIP_MODEL=0
 NO_APP=0
+LOCAL_AI=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --model) MODEL="$2"; shift 2 ;;
     --skip-model) SKIP_MODEL=1; shift ;;
     --no-app) NO_APP=1; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    --local-ai) LOCAL_AI="$2"; shift 2 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1"; exit 2 ;;
   esac
 done
@@ -72,7 +75,13 @@ if [ "$SKIP_MODEL" = 0 ]; then
   "$PY" -m daybook.app --download-model "$MODEL" || { echo "Model download failed. Run this again to retry."; exit 1; }
 fi
 
-# 4. Daybook.app in ~/Applications
+# 4. Optional: a language model to use instead of Claude
+if [ -n "$LOCAL_AI" ]; then
+  step "Downloading the local language model"
+  "$PY" -m daybook.app --local-ai "$LOCAL_AI" || { echo "The local model didn't download. Run this again to pick up where it stopped."; exit 1; }
+fi
+
+# 5. Daybook.app in ~/Applications
 if [ "$NO_APP" = 0 ]; then
   step "Adding Daybook to your Applications folder"
   APP="$HOME/Applications/Daybook.app"

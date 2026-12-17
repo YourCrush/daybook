@@ -34,6 +34,7 @@ interface Estimate {
   title: string;
   start: string;
   end: string;
+  local: boolean;
   low_usd: number | null;
   high_usd: number | null;
 }
@@ -89,7 +90,9 @@ export default function RollupsPage({ selectedId }: { selectedId: number | null 
     const cost = est.low_usd != null && est.high_usd != null ? `, about ${costRange(est.low_usd, est.high_usd)}` : "";
     const ok = await confirm({
       title: `Write a rollup for ${est.title}?`,
-      body: `It covers ${est.entries} ${est.entries === 1 ? "entry" : "entries"} and is one Claude request${cost}, billed to your API key.`,
+      body: `It covers ${est.entries} ${est.entries === 1 ? "entry" : "entries"} ${
+        est.local ? "and is written on this computer, which can take a few minutes." : `and is one Claude request${cost}, billed to your API key.`
+      }`,
       confirmLabel: "Write rollup",
     });
     if (ok) run("Writing", () => api.post<Rollup>("/api/rollups", { kind, start: est.start, end: est.end }));
@@ -196,7 +199,7 @@ export default function RollupsPage({ selectedId }: { selectedId: number | null 
             </div>
           );
         })}
-        {settings && <Schedule s={settings.rollups} onChange={saveSchedule} />}
+        {settings && <Schedule local={settings.ai === "local"} s={settings.rollups} onChange={saveSchedule} />}
       </nav>
 
       <div className="flex min-w-0 flex-[4_1_560px] flex-col gap-4">
@@ -232,7 +235,7 @@ const SCHEDULE = [
   ["daily", "Daily", "every evening at 9 PM"],
 ] as const;
 
-function Schedule({ s, onChange }: { s: Settings["rollups"]; onChange: (key: "daily" | "weekly" | "monthly", on: boolean) => void }) {
+function Schedule({ s, local, onChange }: { s: Settings["rollups"]; local: boolean; onChange: (key: "daily" | "weekly" | "monthly", on: boolean) => void }) {
   return (
     <section aria-labelledby="auto-h" className="mt-4 flex flex-col gap-2 px-2.5">
       <h2 id="auto-h" className="m-0 text-[13px] font-semibold text-muted">
@@ -253,7 +256,7 @@ function Schedule({ s, onChange }: { s: Settings["rollups"]; onChange: (key: "da
       ))}
       <p className="m-0 text-[13px] leading-normal text-[#46535A]">
         {s.daily || s.weekly || s.monthly
-          ? "Each is one Claude request, and only for periods with entries."
+          ? `${local ? "Written on this computer" : "Each is one Claude request"}, and only for periods with entries.`
           : "All off, so rollups are only written when you ask."}
       </p>
     </section>
