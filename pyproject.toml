@@ -5,17 +5,17 @@ description = "A local voice journal: talk about your day, and Daybook transcrib
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "anthropic>=0.80",
-    "av>=14",
-    "fastapi>=0.115",
+    "anthropic>=2.25.0",
+    "av>=19.1.0",
+    "fastapi>=0.170.1",
     "httpx>=0.28",
     "keyring>=25",
-    "numpy>=2",
+    "numpy>=2.6.0",
     "pillow>=11",
     "pydantic>=2.9",
     "pynput>=1.8 ; sys_platform == 'darwin'",
     "pystray>=0.19 ; sys_platform == 'win32'",
-    "python-multipart>=0.0.20",
+    "python-multipart>=0.0.37",
     "pywebview>=5.4",
     "sounddevice>=0.5",
     # torch is held at 2.11 because torchaudio (needed for word timings) has no
@@ -23,7 +23,7 @@ dependencies = [
     "torch>=2.11,<2.12",
     "torchaudio>=2.11,<2.12",
     "transformers>=5.27.0",
-    "uvicorn>=0.32",
+    "uvicorn>=0.58.0",
 ]
 
 [project.scripts]
@@ -33,7 +33,7 @@ daybook = "daybook.app:main"
 dev = [
     "httpx>=0.28",
     "pytest>=8",
-    "ruff>=0.8",
+    "ruff>=0.17.8",
 ]
 
 [build-system]
