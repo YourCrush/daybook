@@ -9,8 +9,8 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
-    "@fontsource-variable/hanken-grotesk": "^5.3.1",
-    "@fontsource-variable/literata": "^5.3.1",
+    "@fontsource-variable/hanken-grotesk": "^6.0.1",
+    "@fontsource-variable/literata": "^6.0.2",
     "d3-force": "^3.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -20,11 +20,11 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@types/d3-force": "^3.0.10",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
   }
 }
